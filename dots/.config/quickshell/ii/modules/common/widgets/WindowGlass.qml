@@ -2,6 +2,7 @@ import QtQuick
 import QtQml
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import qs
 import qs.services
 import qs.modules.common
@@ -101,14 +102,44 @@ Item {
     readonly property real winX: winPos.x
     readonly property real winY: winPos.y
 
+    // Floating-window tracking is event-driven. Moving or focusing the window emits a
+    // Hyprland event, so one `hyprctl activewindow` per burst is enough; the previous
+    // tracker ran that command in a `sleep 0.016` loop — 62 forks per second — for as
+    // long as any floating shell window was visible.
+    readonly property bool trackingFloat: root.live && root.floating && !!root.win?.visible
+
+    onTrackingFloatChanged: if (root.trackingFloat) floatPollDebounce.restart()
+
+    Timer {
+        id: floatPollDebounce
+        interval: 16
+        onTriggered: {
+            if (!root.trackingFloat) return
+            tracker.running = false
+            tracker.running = true
+        }
+    }
+
+    Connections {
+        target: Hyprland
+        enabled: root.trackingFloat
+        function onRawEvent(event) {
+            if (event.name === "movewindow" || event.name === "movewindowv2"
+                || event.name === "activewindow" || event.name === "activewindowv2"
+                || event.name === "changefloatingmode" || event.name === "windowtitle"
+                || event.name === "windowtitlev2")
+                floatPollDebounce.restart()
+        }
+    }
+
     Process {
         id: tracker
-        running: root.live && root.floating && !!root.win?.visible
-        command: ["bash", "-c", "while :; do hyprctl -j activewindow | tr -d '\\n'; echo; sleep 0.016; done"]
-        stdout: SplitParser {
-            onRead: line => {
+        running: false
+        command: ["hyprctl", "-j", "activewindow"]
+        stdout: StdioCollector {
+            onStreamFinished: {
                 try {
-                    const client = JSON.parse(line)
+                    const client = JSON.parse(text)
                     if (client.title !== root.win.title || !root.scr) return
                     const mon = HyprlandData.monitors.find(m => m.name === root.scr.name)
                     root.floatX = client.at[0] - (mon?.x ?? 0)
