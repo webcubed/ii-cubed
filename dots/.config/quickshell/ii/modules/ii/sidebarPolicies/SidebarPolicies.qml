@@ -22,6 +22,7 @@ Scope { // Scope
     }
 
     function toggleDetach() {
+        root.ensureContent();
         root.detach = !root.detach;
     }
 
@@ -60,18 +61,41 @@ Scope { // Scope
     }
 
     function togglePin() {
+        root.ensureContent();
         if (!root.pin) pinWithFunnyHyprlandWorkaroundProc.doIt()
         else root.pin = !root.pin;
     }
 
+    // The content graph is the expensive part of this panel (AI chat, wallpaper
+    // browser, phone pages): build it when the sidebar is first opened, not at
+    // shell start, so a closed sidebar costs nothing but this window.
+    function ensureContent() {
+        if (!root.sidebarContent) {
+            root.sidebarContent = contentComponent.createObject(null, {
+                "scopeRoot": root,
+            });
+            const parent = sidebarLoader.item ? sidebarLoader.item.contentParent : null;
+            if (parent && root.sidebarContent)
+                parent.children = [root.sidebarContent];
+        }
+        return root.sidebarContent;
+    }
+
+    Connections {
+        target: GlobalStates
+        function onSidebarLeftOpenChanged() {
+            if (GlobalStates.sidebarLeftOpen)
+                root.ensureContent();
+        }
+    }
+
     Component.onCompleted: {
-        root.sidebarContent = contentComponent.createObject(null, {
-            "scopeRoot": root,
-        });
-        sidebarLoader.item.contentParent.children = [root.sidebarContent];
+        if (GlobalStates.sidebarLeftOpen)
+            root.ensureContent();
     }
 
     onDetachChanged: {
+        root.ensureContent();
         if (root.detach) {
             GlobalFocusGrab.removeDismissable(sidebarLoader.item) // Remove sidebar from the focus grab system
             sidebarContent.parent = null; // Detach content from sidebar
@@ -334,6 +358,7 @@ Scope { // Scope
         target: "sidebarLeft"
 
         function toggle(): void {
+            if (!GlobalStates.sidebarLeftOpen) root.ensureContent()
             GlobalStates.sidebarLeftOpen = !GlobalStates.sidebarLeftOpen
         }
 
@@ -342,6 +367,7 @@ Scope { // Scope
         }
 
         function open(): void {
+            root.ensureContent()
             GlobalStates.sidebarLeftOpen = true
         }
     }
@@ -351,6 +377,7 @@ Scope { // Scope
         description: "Toggles left sidebar on press"
 
         onPressed: {
+            root.ensureContent();
             GlobalStates.sidebarLeftOpen = !GlobalStates.sidebarLeftOpen;
         }
     }
@@ -360,6 +387,7 @@ Scope { // Scope
         description: "Opens left sidebar on press"
 
         onPressed: {
+            root.ensureContent();
             GlobalStates.sidebarLeftOpen = true;
         }
     }
