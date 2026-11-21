@@ -79,8 +79,8 @@ hl.config({
             xray = true,
             special = false,
             new_optimizations = true,
-            size = 10,
-            passes = 3,
+            size = 6,
+            passes = 1,
             brightness = 1,
             noise = 0.05,
             contrast = 0.89,
@@ -93,14 +93,14 @@ hl.config({
         },
         shadow = {
             enabled = true,
-            range = 20,
+            range = 12,
             offset = {0, 2},
-            render_power = 10,
+            render_power = 6,
             color = "rgba(00000020)"
 
         },
         -- Dim
-        dim_inactive = true,
+        dim_inactive = false,
         dim_strength = 0.05,
         dim_special = 0.2
     },
