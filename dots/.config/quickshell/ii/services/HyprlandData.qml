@@ -83,13 +83,85 @@ Singleton {
         updateAll();
     }
 
+    // Hyprland emits a raw event for every title, focus, geometry and workspace
+    // change. Refreshing all five queries on each one forked five `hyprctl`
+    // processes per event (~25 ms of child CPU), and window titles change often.
+    // Collect what the burst can actually have changed and query once per burst.
+    property bool _needClients: false
+    property bool _needWorkspaces: false
+    property bool _needMonitors: false
+    property bool _needLayers: false
+
+    function _requestRefresh(clients, workspaces, monitors) {
+        if (clients) root._needClients = true;
+        if (workspaces) root._needWorkspaces = true;
+        if (monitors) root._needMonitors = true;
+        refreshDebounce.restart();
+    }
+
+    function _flushRefreshes() {
+        if (root._needClients) {
+            root._needClients = false;
+            getClients.running = false;
+            getClients.running = true;
+        }
+        if (root._needWorkspaces) {
+            root._needWorkspaces = false;
+            getWorkspaces.running = false;
+            getWorkspaces.running = true;
+            getActiveWorkspace.running = false;
+            getActiveWorkspace.running = true;
+        }
+        if (root._needMonitors) {
+            root._needMonitors = false;
+            getMonitors.running = false;
+            getMonitors.running = true;
+        }
+        if (root._needLayers) {
+            root._needLayers = false;
+            getLayers.running = false;
+            getLayers.running = true;
+        }
+    }
+
+    Timer {
+        id: refreshDebounce
+        interval: 120
+        onTriggered: root._flushRefreshes()
+    }
+
     Connections {
         target: Hyprland
 
         function onRawEvent(event) {
-            // console.log("Hyprland raw event:", event.name);
-            if (["openlayer", "closelayer", "screencast"].includes(event.name)) return;
-            updateAll()
+            const name = event.name;
+            // Layer shells only change the layer stack (the region selector reads it
+            // to avoid grabbing our own panels); screen casts change nothing here.
+            if (name === "openlayer" || name === "closelayer") {
+                root._needLayers = true;
+                refreshDebounce.restart();
+                return;
+            }
+            if (name === "screencast") return;
+            // Workspace changes also move the monitors' activeWorkspace, which the
+            // bar and background read.
+            if (name === "workspace" || name === "workspacev2" || name === "createworkspace"
+                || name === "destroyworkspace" || name === "moveworkspace" || name === "moveworkspacev2"
+                || name === "renameworkspace" || name === "activespecial" || name === "togglespecialworkspace") {
+                root._requestRefresh(false, true, true);
+                return;
+            }
+            if (name === "monitoradded" || name === "monitoraddedv2" || name === "monitorremoved"
+                || name === "focusedmon" || name === "focusedmonv2") {
+                root._requestRefresh(false, true, true);
+                return;
+            }
+            if (name === "configreloaded") {
+                root._requestRefresh(true, true, true);
+                return;
+            }
+            // Windows, titles, focus, fullscreen, floating and anything else.
+            root._requestRefresh(true, false, false);
         }
     }
 
