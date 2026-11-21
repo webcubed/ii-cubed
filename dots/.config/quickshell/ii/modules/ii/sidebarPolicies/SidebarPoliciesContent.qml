@@ -150,6 +150,7 @@ Item {
         }
         root._currentPageItems = items;
         swipeView.contentChildren = items;
+        Qt.callLater(root.connectNavigationSignals);
     }
 
     function createExtensionPage(page) {
@@ -162,8 +163,12 @@ Item {
         }
         if (loader.status === Loader.Ready) {
             setExtId()
+            root.connectNavigationSignals()
         } else {
-            loader.loaded.connect(setExtId)
+            loader.loaded.connect(() => {
+                setExtId()
+                root.connectNavigationSignals()
+            })
         }
         return loader
     }
@@ -236,11 +241,13 @@ Item {
         });
     }
 
-    Timer {
-        interval: 500
-        running: true
-        repeat: true
-        onTriggered: root.connectNavigationSignals()
+    // Pages connect their navigation signals as they load (extension pages load
+    // asynchronously), so hook the events that can add one instead of polling
+    // every 500 ms for the whole session. connectNavigationSignals() is idempotent.
+    Connections {
+        target: swipeView
+        function onCountChanged() { root.connectNavigationSignals() }
+        function onCurrentIndexChanged() { root.connectNavigationSignals() }
     }
 
     ColumnLayout {
