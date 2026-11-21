@@ -19,8 +19,12 @@ AbstractBackgroundWidget {
     // something is actually playing.
     readonly property list<real> points: Cava.points
     readonly property string cavaKey: "visualizer:" + (root.bgRoot?.screen?.name ?? "default")
-    onIsPlayingChanged: Cava.setDemand(root.cavaKey, root.isPlaying)
-    Component.onCompleted: Cava.setDemand(root.cavaKey, root.isPlaying)
+    // While a tiled window covers the desktop the bars are behind it, so capturing
+    // audio and repainting them would both be wasted. They come back as soon as the
+    // desktop is visible again.
+    readonly property bool wantsCava: root.isPlaying && !(root.bgRoot?.isCovered ?? false)
+    onWantsCavaChanged: Cava.setDemand(root.cavaKey, root.wantsCava)
+    Component.onCompleted: Cava.setDemand(root.cavaKey, root.wantsCava)
     Component.onDestruction: Cava.setDemand(root.cavaKey, false)
 
     property real barWidth: 4
@@ -57,6 +61,32 @@ AbstractBackgroundWidget {
         return smoothed
     }
 
+    // Bars ease toward the smoothed cava values on one 16 ms timer. The previous
+    // Row/Repeater gave every bar its own 150 ms height animation, so a playing
+    // track retargeted ~160 scene-graph items 60 times a second.
+    property var displayedPoints: []
+    property real lastEaseStep: 0
+
+    function easeToTargets() {
+        const target = root.smoothedPoints
+        if (!target || target.length === 0) {
+            root.displayedPoints = []
+            return
+        }
+        const now = Date.now()
+        const elapsed = root.lastEaseStep > 0 ? Math.min(100, now - root.lastEaseStep) : 16
+        root.lastEaseStep = now
+        const alpha = Math.min(1, elapsed / Math.max(1, root.smoothingDuration))
+        const current = root.displayedPoints
+        const next = new Array(target.length)
+        for (let i = 0; i < target.length; i++) {
+            const from = current[i] ?? 0
+            next[i] = from + (target[i] - from) * alpha
+        }
+        root.displayedPoints = next
+        visualizerCanvas.requestPaint()
+    }
+
     property real activityOpacity: 0
     Behavior on activityOpacity {
         NumberAnimation { duration: 500; easing.type: Easing.OutCubic }
@@ -73,6 +103,7 @@ AbstractBackgroundWidget {
             root.activityOpacity = 1.0
             silenceTimer.restart()
         }
+        root.easeToTargets()
     }
 
     implicitWidth: screenWidth
@@ -86,41 +117,60 @@ AbstractBackgroundWidget {
     // through to them.
     enabled: false
 
-    Row {
-        anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: root.barSpacing
+    Timer {
+        interval: 16
+        repeat: true
+        running: root.activityOpacity > 0
+        onTriggered: root.easeToTargets()
+    }
+
+    Canvas {
+        id: visualizerCanvas
+        anchors.fill: parent
         opacity: root.activityOpacity
 
         Behavior on opacity {
             NumberAnimation { duration: 400; easing.type: Easing.OutCubic }
         }
 
-        Repeater {
-            model: root.barCount
-            Rectangle {
-                required property int index
-                width: root.barWidth
-                property real pointValue: {
-                    const v = root.smoothedPoints[index] ?? 0
-                    return Math.max(root.barWidth, (v / root.maxVisualizerValue) * root.maxBarHeight)
-                }
-                height: pointValue
-                topLeftRadius: root.barWidth / 2
-                topRightRadius: root.barWidth / 2
-                anchors.bottom: parent.bottom
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            const n = root.barCount
+            const values = root.displayedPoints
+            if (!values || values.length === 0 || n < 1) return
 
-                property real intensity: pointValue / root.maxBarHeight
-                color: Qt.rgba(
-                    Appearance.colors.colPrimary.r * intensity + Appearance.colors.colPrimaryContainer.r * (1 - intensity),
-                    Appearance.colors.colPrimary.g * intensity + Appearance.colors.colPrimaryContainer.g * (1 - intensity),
-                    Appearance.colors.colPrimary.b * intensity + Appearance.colors.colPrimaryContainer.b * (1 - intensity),
+            const barW = root.barWidth
+            const gap = root.barSpacing
+            const total = n * barW + (n - 1) * gap
+            const originX = (width - total) / 2
+            const bottom = height
+            const maxH = root.maxBarHeight
+            const radius = barW / 2
+            const primary = Appearance.colors.colPrimary
+            const container = Appearance.colors.colPrimaryContainer
+
+            for (let i = 0; i < n; i++) {
+                const value = values[i] ?? 0
+                const h = Math.max(barW, (value / root.maxVisualizerValue) * maxH)
+                const intensity = h / maxH
+                const x = originX + i * (barW + gap)
+                const y = bottom - h
+                ctx.fillStyle = Qt.rgba(
+                    primary.r * intensity + container.r * (1 - intensity),
+                    primary.g * intensity + container.g * (1 - intensity),
+                    primary.b * intensity + container.b * (1 - intensity),
                     1
                 )
-
-                Behavior on height {
-                    NumberAnimation { duration: root.smoothingDuration; easing.type: Easing.OutQuad }
-                }
+                ctx.beginPath()
+                ctx.moveTo(x, bottom)
+                ctx.lineTo(x, y + radius)
+                ctx.arcTo(x, y, x + radius, y, radius)
+                ctx.lineTo(x + barW - radius, y)
+                ctx.arcTo(x + barW, y, x + barW, y + radius, radius)
+                ctx.lineTo(x + barW, bottom)
+                ctx.closePath()
+                ctx.fill()
             }
         }
     }
