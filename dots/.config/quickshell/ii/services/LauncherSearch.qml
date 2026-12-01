@@ -101,6 +101,12 @@ Singleton {
         Quickshell.execDetached(["dolphin", "--select", path]);
     }
 
+    function _fileUrl(path) {
+        // Encode each segment: a literal # or ? in a directory name would
+        // otherwise become a URL fragment or query and open the wrong folder.
+        return "file://" + String(path).split("/").map(encodeURIComponent).join("/");
+    }
+
     // https://specifications.freedesktop.org/menu/latest/category-registry.html
     property list<string> mainRegisteredCategories: ["AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office", "Science", "Settings", "System", "Utility"]
     property list<string> appCategories: DesktopEntries.applications.values.reduce((acc, entry) => {
@@ -378,6 +384,7 @@ Singleton {
                 root.pathCompletionDir = "";
                 root.pathCompletionPartial = "";
                 if (fileQuery.length >= 2) {
+                    fileProc.running = false;
                     root.pendingFileQuery = fileQuery;
                     fileSearchDebounce.restart();
                 } else {
@@ -481,7 +488,7 @@ Singleton {
 
     FolderListModel {
         id: pathFolderModel
-        folder: "file://" + (root.pathCompletionDir.length > 0 ? root.pathCompletionDir : Directories.home)
+        folder: root._fileUrl(root.pathCompletionDir.length > 0 ? root.pathCompletionDir : Directories.home)
         showDirs: true
         showFiles: true
         showHidden: root.pathCompletionPartial.startsWith(".")
