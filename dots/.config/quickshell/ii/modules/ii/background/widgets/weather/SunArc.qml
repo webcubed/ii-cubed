@@ -16,11 +16,16 @@ Canvas {
     property int sunriseMinutes: -1
     property int sunsetMinutes: -1
     property int nowMinutes: -1
+    // The moon's up-window on the same minutes-of-the-day scale. Both are
+    // required: a day the moon only rises or only sets draws no moon curve.
+    property int moonriseMinutes: -1
+    property int moonsetMinutes: -1
 
     // The sun keeps the sun's own colour instead of a theme accent: it is the one
     // thing on this card that is literally the sun, and the reference's warm yellow
     // is most of what makes its chart read as daylight.
     property color sunColor: "#ffdd55"
+    property color moonColor: "#b7c4ff"
     property color horizonColor: ColorUtils.transparentize(Appearance.colors.colOnPrimaryContainer, 0.72)
     // The ground is shaded in the shell background, the way the reference shades it
     // in its own background colour rather than a foreign gray.
@@ -42,10 +47,23 @@ Canvas {
     readonly property bool hasSun: root.sunriseMinutes >= 0
         && root.sunsetMinutes > root.sunriseMinutes
 
+    readonly property bool hasMoon: root.moonriseMinutes >= 0 && root.moonsetMinutes >= 0
+    /** Minutes the moon spends above the horizon, wrapping past midnight when
+     *  it set before it rose. */
+    readonly property int moonUpMinutes: {
+        if (!root.hasMoon) return 0;
+        let up = root.moonsetMinutes - root.moonriseMinutes;
+        if (up < 0) up += root.minuteCount;
+        return up;
+    }
+
     onSunriseMinutesChanged: requestPaint()
     onSunsetMinutesChanged: requestPaint()
     onNowMinutesChanged: requestPaint()
     onSunColorChanged: requestPaint()
+    onMoonriseMinutesChanged: requestPaint()
+    onMoonsetMinutesChanged: requestPaint()
+    onMoonColorChanged: requestPaint()
     onHorizonColorChanged: requestPaint()
     onGroundColorChanged: requestPaint()
     onWidthChanged: requestPaint()
@@ -73,15 +91,34 @@ Canvas {
         return root.width * minute / root.minuteCount;
     }
 
-    function yFor(minute) {
+    /** The moon's arc as an abstract sine over its own up-window, the same
+     *  shape language the sun uses, so the two curves are read the same way.
+     *  Below the horizon it mirrors into a trough instead of stopping, so the
+     *  part of the night track that has already set is still on the chart. */
+    function moonLevelAt(minute) {
+        if (!root.hasMoon) return 0;
+        const up = root.moonUpMinutes;
+        if (up <= 0) return 0;
+        let into = minute - root.moonriseMinutes;
+        if (into < 0) into += root.minuteCount;
+        if (into <= up) return Math.sin(Math.PI * into / up);
+        const down = root.minuteCount - up;
+        if (down <= 0) return 0;
+        return -root.nightDepth * Math.sin(Math.PI * (into - up) / down);
+    }
+
+    function yForLevel(level) {
         const horizon = root.height * root.horizonRatio;
         const sky = Math.max(1, horizon - root.edgeInset);
-        const ground = Math.max(1, root.height - root.edgeInset - horizon);
-        const level = root.levelAt(minute);
         if (level >= 0) return horizon - level * sky;
+        const ground = Math.max(1, root.height - root.edgeInset - horizon);
         // The trough is scaled to its own depth so the deepest night reaches the
         // bottom of the strip instead of leaving the lower half empty.
         return horizon - level * (ground / Math.max(0.01, root.nightDepth));
+    }
+
+    function yFor(minute) {
+        return root.yForLevel(root.levelAt(minute));
     }
 
     onPaint: {
@@ -121,6 +158,25 @@ Canvas {
         ctx.lineWidth = root.strokeWidth;
         ctx.strokeStyle = root.sunColor;
         ctx.stroke();
+
+        // The moon's own track: dashed so the two bodies never read as one
+        // line, and crossing the horizon exactly at its printed rise and set.
+        // Drawn before the ground so the part below the horizon is dimmed the
+        // same way the sun's night half is, instead of vanishing.
+        if (root.hasMoon && root.moonUpMinutes > 0) {
+            ctx.beginPath();
+            ctx.setLineDash([3, 3]);
+            for (let i = 0; i <= root.minuteCount; i += 5) {
+                const x = Math.min(Math.max(root.xFor(i), root.edgeInset), w - root.edgeInset);
+                const y = root.yForLevel(root.moonLevelAt(i));
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = ColorUtils.applyAlpha(root.moonColor, 0.6);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
 
         ctx.fillStyle = root.groundColor;
         ctx.fillRect(0, horizon, w, h - horizon);

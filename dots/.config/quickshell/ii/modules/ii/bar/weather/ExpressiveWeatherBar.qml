@@ -42,7 +42,7 @@ MouseArea {
             RowLayout {
                 MaterialSymbol {
                     fill: 0
-                    text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                    text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                     iconSize: Appearance.font.pixelSize.large
                     color: Appearance.colors.colOnLayer1
                     Layout.alignment: Qt.AlignVCenter
@@ -87,7 +87,7 @@ MouseArea {
                         MaterialSymbol {
                             anchors.centerIn: parent
                             fill: 0
-                            text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                            text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                             iconSize: Appearance.font.pixelSize.normal
                             color: Appearance.colors.colOnPrimary
                         }
@@ -111,7 +111,7 @@ MouseArea {
                 spacing: 4
                 MaterialSymbol {
                     fill: 0
-                    text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                    text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                     iconSize: Appearance.font.pixelSize.large
                     color: Appearance.colors.colOnLayer1
                     Layout.alignment: Qt.AlignHCenter
@@ -119,7 +119,7 @@ MouseArea {
                 StyledText {
                     font.pixelSize: Appearance.font.pixelSize.small
                     color: Appearance.colors.colOnLayer1
-                    text: (Weather.data?.temp ?? "--°").replace(/[CF]$/, "")
+                    text: Weather.data?.tempShort || "--°"
                     Layout.alignment: Qt.AlignHCenter
                 }
             }
@@ -141,7 +141,7 @@ MouseArea {
                     StyledText {
                         font.pixelSize: Appearance.font.pixelSize.small
                         color: Appearance.colors.colPrimary
-                        text: (Weather.data?.temp ?? "--°").replace(/[CF]$/, "")
+                        text: Weather.data?.tempShort || "--°"
                         Layout.alignment: Qt.AlignHCenter
                         Layout.topMargin: 3
                     }
@@ -156,7 +156,7 @@ MouseArea {
                         MaterialSymbol {
                             anchors.centerIn: parent
                             fill: 0
-                            text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                            text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                             iconSize: Appearance.font.pixelSize.normal
                             color: Appearance.colors.colOnPrimary
                         }
@@ -168,6 +168,7 @@ MouseArea {
 
     WeatherPopup {
         id: weatherPopup
+        compact: Config.options.bar.tooltips.compactPopups
         hoverTarget: root
     }
 }

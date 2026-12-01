@@ -338,7 +338,7 @@ Singleton {
             version: 1,
             domain: "time",
             title: Translation.tr("Read weather"),
-            summary: Translation.tr("Reads the current weather cache and may refresh it using the configured provider."),
+            summary: Translation.tr("Reads the current weather cache and may refresh it from Open-Meteo."),
             icon: "partly_cloudy_day",
             kind: "externalRead",
             network: "required",
@@ -348,7 +348,7 @@ Singleton {
             timeoutMs: 10000,
             maxResultTokens: 220,
             idempotent: true,
-            description: "Read the configured weather service. It returns a short current condition and up to three forecast days. It may refresh through the network, so use it only when the current policy permits network access.",
+            description: "Read the Open-Meteo weather service. It returns the current condition, today's high/low and rain chance, and up to three forecast days. It may refresh through the network, so use it only when the current policy permits network access.",
             parameters: null,
             formats: ["gemini", "openai", "anthropic"],
             needsSearch: false

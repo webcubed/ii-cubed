@@ -11,24 +11,42 @@ import qs.modules.common
 // directory import (this file lives in qs.services). Keep this anchor so a
 // future move surfaces the dependency.
 
+/**
+ * Weather data from Open-Meteo (https://open-meteo.com).
+ *
+ * Open-Meteo combines the national high-resolution models (ICON-D2, HRRR,
+ * AROME, …) through its best_match endpoint, needs no API key, and reports
+ * conditions as WMO weather codes. That is both more accurate and more
+ * expressive than the old wttr.in path: drizzle, freezing rain and snow grains
+ * are separate codes instead of being folded into a coarse WWO bucket.
+ *
+ * Everything below is derived from one request, so the bar widget, the popup,
+ * the cheat sheet and the background widget all agree with each other:
+ *   - current conditions in both unit families
+ *   - today's high/low and rain probability
+ *   - 7 daily entries
+ *   - 24 hourly entries starting at the location's current hour
+ *
+ * Times are reported on the location's clock (the payload is requested with
+ * timezone=auto and carries utc_offset_seconds), not the machine's clock.
+ */
 Singleton {
     id: root
+
     // 10 minute
     readonly property int fetchInterval: Config.options.bar.weather.fetchInterval * 60 * 1000
     // GPS doesn't need to follow a debug-tier fetchInterval; floor at 30 min.
     readonly property int gpsUpdateInterval: Math.max(root.fetchInterval, 30 * 60 * 1000)
     readonly property string city: Config.options.bar.weather.city
     readonly property bool useUSCS: Config.options.bar.weather.useUSCS
-    readonly property string provider: Config.options.bar.weather.provider
     property bool gpsActive: Config.options.bar.weather.enableGPS
 
     // Re-render cached data without a network round-trip — both unit families
     // are derivable from the last raw response.
     onUseUSCSChanged: root._renderFromCache()
     // Debounce to avoid one fetch per keystroke when typing the city name in
-    // Settings, and to coalesce rapid provider toggles.
+    // Settings.
     onCityChanged: refetchDebounce.restart()
-    onProviderChanged: refetchDebounce.restart()
 
     onGpsActiveChanged: {
         if (gpsActive) {
@@ -54,94 +72,96 @@ Singleton {
         lon: 0
     })
 
+    /**
+     * Preformatted values for the UI plus the canonical metric numbers beside
+     * them. `tempValue`, `tempFeelsLikeValue`, `highValue`, `lowValue` are
+     * always °C and `precipValue`/`windValue` always mm and km/h, so a widget
+     * can draw a scale without re-parsing "21°C".
+     */
     property var data: ({
-        uv: 0,
-        humidity: "",
-        sunrise: "",
-        sunset: "",
-        windDir: "",
+        hasData: false,
+        city: "",
+        cityLabel: "",
+        country: "",
+        wmo: -1,
         wCode: "",
         wDesc: "",
-        city: "",
-        wind: "",
-        precip: "",
-        visib: "",
-        press: "",
+        isDay: true,
         temp: "",
+        tempShort: "",
+        tempValue: 0,
         tempFeelsLike: "",
+        tempFeelsLikeShort: "",
+        tempFeelsLikeValue: 0,
+        high: "",
+        highShort: "",
+        highValue: 0,
+        low: "",
+        lowShort: "",
+        lowValue: 0,
+        rainChance: "",
+        rainChanceValue: 0,
+        humidity: "",
+        humidityValue: 0,
+        wind: "",
+        windValue: 0,
+        windDir: "",
+        windDeg: 0,
+        gusts: "",
+        gustsValue: 0,
+        precip: "",
+        precipValue: 0,
+        uv: 0,
+        visib: "",
+        visibValue: 0,
+        press: "",
+        pressValue: 0,
+        dewPoint: "",
+        dewPointValue: 0,
+        sunrise: "",
+        sunset: "",
+        sunriseIso: "",
+        sunsetIso: "",
+        latitude: 0,
+        longitude: 0,
         lastRefresh: "",
+        observedAt: "",
+        timezone: "",
+        utcOffsetSeconds: undefined
     })
 
     property bool forecastLoading: false
-    property var forecastDaily: []      // [{date, maxC, minC, maxF, minF, code}]
-    property var forecastHourly: []     // [{time, tempC, tempF, code}]
+    property string lastError: ""
+    /** [{date, code, maxC, minC, maxF, minF, maxValue, minValue,
+     *    precipProb, precipSum, uvMax, windMax, gustMax, sunrise, sunset}] */
+    property var forecastDaily: []
+    /** Every day Open-Meteo returned: past_days back through forecast_days ahead. */
+    property var forecastDailyAll: []
+    /** [{iso, date, time, hour, tempC, tempF, tempValue, code, isDay,
+     *    precipProb, precip}] — every hour Open-Meteo returned, not just 24. */
+    property var forecastHourly: []
+    property var forecastHourlyAll: []
+    /** The date Open-Meteo treats as today, and its index in forecastDailyAll. */
+    property string todayDate: ""
+    property int todayIndex: 0
+    // Compatibility alias: the AI integration and older widgets read
+    // Weather.forecastData.
+    readonly property var forecastData: root.forecastDaily
 
-    // Last raw payloads kept for unit re-rendering without a refetch.
-    property var _lastRawWttr: null
-    property var _lastRawOpenMeteo: null
-
-    function refineData(data) {
-        let temp = {};
-        temp.uv = data?.current?.uvIndex || 0;
-        temp.humidity = (data?.current?.humidity || 0) + "%";
-        temp.sunrise = data?.astronomy?.sunrise || "0.0";
-        temp.sunset = data?.astronomy?.sunset || "0.0";
-        temp.windDir = data?.current?.winddir16Point || "N";
-        temp.wCode = data?.current?.weatherCode || "113";
-        temp.wDesc = root.getWeatherDescription(temp.wCode);
-        temp.city = data?.location?.areaName?.[0]?.value || "";
-        temp.temp = "";
-        temp.tempFeelsLike = "";
-        if (root.useUSCS) {
-            temp.wind = (data?.current?.windspeedMiles || 0) + " mph";
-            temp.precip = (data?.current?.precipInches || 0) + " in";
-            temp.visib = (data?.current?.visibilityMiles || 0) + " mi";
-            // wttr.in's pressureInches is barometric pressure in inHg, not psi.
-            temp.press = (data?.current?.pressureInches || 0) + " inHg";
-            temp.temp += (data?.current?.temp_F || 0);
-            temp.tempFeelsLike += (data?.current?.FeelsLikeF || 0);
-            temp.temp += "°F";
-            temp.tempFeelsLike += "°F";
-        } else {
-            temp.wind = (data?.current?.windspeedKmph || 0) + " km/h";
-            temp.precip = (data?.current?.precipMM || 0) + " mm";
-            temp.visib = (data?.current?.visibility || 0) + " km";
-            temp.press = (data?.current?.pressure || 0) + " hPa";
-            temp.temp += (data?.current?.temp_C || 0);
-            temp.tempFeelsLike += (data?.current?.FeelsLikeC || 0);
-            temp.temp += "°C";
-            temp.tempFeelsLike += "°C";
-        }
-        temp.lastRefresh = DateTime.time;
-        root.data = temp;
-    }
-
-    function _renderFromCache() {
-        if (root._lastRawOpenMeteo) {
-            root._refineOpenMeteo(root._lastRawOpenMeteo);
-        } else if (root._lastRawWttr) {
-            root.refineData(root._lastRawWttr);
-            root.forecastDaily = root._lastRawWttr.daily || [];
-            root.forecastHourly = root._lastRawWttr.hourly || [];
-        }
-    }
+    // Last raw payload, kept for unit re-rendering without a refetch.
+    property var _lastRaw: null
 
     // The fetch scripts print one of these markers on stdout when they fail, so
     // failure is something they state rather than something an empty stdout
     // implies. An empty stdout cannot mean "outage": a request that a newer one
     // cancels (the startup pair of a config-load fetch and the first GPS fix, a
-    // provider switch, a manual refresh) is killed before it can print anything,
-    // and that empty result lands after the newer request has already started.
-    // Two markers, because "no such city" and "no network yet" are different
-    // problems: the single old message claimed both at once and was wrong about
-    // one of them every time.
+    // manual refresh) is killed before it can print anything, and that empty
+    // result lands after the newer request has already started.
     readonly property string failMarkerNetwork: "__weather_fail_network__"
     readonly property string failMarkerCity: "__weather_fail_city__"
 
     // Timestamp of the last failure notification, so one outage stays one
-    // notification: a shell start alone issues several requests within seconds
-    // (config load, provider change, first GPS fix), and the retry cadence is
-    // minutes, not seconds.
+    // notification: a shell start alone issues several requests within seconds.
     property double _lastFailureNotification: 0
 
     // This service fetches right after login, when the network often is not up
@@ -158,6 +178,7 @@ Singleton {
     }
 
     function _reportFetchFailure(message) {
+        root.lastError = message;
         const now = Date.now();
         if (now - root._lastFailureNotification < 10 * 60 * 1000) return;
         root._lastFailureNotification = now;
@@ -167,9 +188,9 @@ Singleton {
             "-a", "Shell"]);
     }
 
-    // Shared by both fetch handlers. A transient failure retries in the
-    // background; only the last attempt of a streak notifies, and
-    // _reportFetchFailure throttles one outage to one message.
+    // A transient failure retries in the background; only the last attempt of a
+    // streak notifies, and _reportFetchFailure throttles one outage to one
+    // message.
     function _handleFetchFailure(message) {
         root.forecastLoading = false;
         console.info(`[WeatherService] fetch failed (attempt ${root._fetchRetries + 1}): ${message}`);
@@ -191,51 +212,26 @@ Singleton {
     }
 
     function getData() {
-        // Cancel any in-flight request before starting a new one — switching
-        // provider or city while the previous fetch was still running used to
-        // race and overwrite the new data with the stale response.
+        // Cancel any in-flight request before starting a new one: changing the
+        // city while the previous fetch was still running used to race and
+        // overwrite the new data with the stale response.
         fetcher.running = false;
-        openMeteoFetcher.running = false;
         root.forecastLoading = true;
-        if (root.provider === "open-meteo") {
-            root._fetchOpenMeteo();
-        } else {
-            root._fetchWttr();
-        }
+        root._fetch();
     }
 
-    function _fetchWttr() {
-        const ua = (Config.options?.networking?.userAgent || "curl/7.68.0");
-        const useGps = root.gpsActive && root.location.valid;
-        let target;
-        if (useGps) {
-            target = `${Number(root.location.lat)},${Number(root.location.lon)}`;
-        } else {
-            target = root.city.trim();
-        }
-        const jqFilter =
-            "{" +
-            "current: .current_condition[0]," +
-            "location: .nearest_area[0]," +
-            "astronomy: .weather[0].astronomy[0]," +
-            // Pick the midday slot but fall back to the last available slot or
-            // the canonical "Clear" code so partial-day responses still render.
-            "daily: [.weather[] | {date: .date, maxC: .maxtempC, minC: .mintempC, maxF: .maxtempF, minF: .mintempF, code: ((.hourly[4].weatherCode) // (.hourly | last | .weatherCode) // \"113\")}]," +
-            "hourly: [.weather[0].hourly[], .weather[1].hourly[] | {time: .time, tempC: .tempC, tempF: .tempF, code: .weatherCode}]" +
-            "}";
-        // Pass user-controlled values as positional args ($1, $2, $3) instead of
-        // string-interpolating them into the script. Bash quoting then makes
-        // shell injection via city name impossible.
-        const script =
-            'set -o pipefail; ' +
-            'TARGET="$1"; UA="$2"; MARK="$3"; ' +
-            'ENC=$(printf %s "$TARGET" | jq -sRr @uri); ' +
-            'curl -fsS --max-time 15 -H "User-Agent: $UA" "wttr.in/${ENC}?format=j1" | jq ' + "'" + jqFilter + "'" + ' || printf %s "$MARK"';
-        fetcher.command = ["bash", "-c", script, "wttr-fetch", target, ua, root.failMarkerNetwork];
-        fetcher.running = true;
-    }
+    readonly property string requestParams: "current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation," +
+        "weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m," +
+        "uv_index,visibility,dew_point_2m" +
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset," +
+        "uv_index_max,precipitation_sum,precipitation_probability_max," +
+        "wind_speed_10m_max,wind_gusts_10m_max" +
+        "&hourly=temperature_2m,apparent_temperature,precipitation," +
+        "precipitation_probability,weather_code,is_day" +
+        "&timezone=auto&past_days=92&forecast_days=16" +
+        "&temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm"
 
-    function _fetchOpenMeteo() {
+    function _fetch() {
         const useGps = root.gpsActive && root.location.valid;
         if (!useGps && root.city.trim().length === 0) {
             // Geocoding with an empty name returns nothing.
@@ -249,192 +245,334 @@ Singleton {
             return;
         }
 
-        const forecastParams =
-            "current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,uv_index,visibility" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset" +
-            "&hourly=temperature_2m,weather_code" +
-            "&timezone=auto" +
-            "&forecast_days=3";
-
-        let argv;
-        let script;
         if (useGps) {
-            const lat = Number(root.location.lat);
-            const lon = Number(root.location.lon);
-            script =
+            // Pass every value as a positional argument; bash quoting then makes
+            // injection through the location impossible.
+            const script =
                 'set -o pipefail; ' +
-                'LAT="$1"; LON="$2"; MARK="$3"; ' +
-                'GEO=$(jq -nc --arg lat "$LAT" --arg lon "$LON" \'{latitude: ($lat|tonumber), longitude: ($lon|tonumber), name: ""}\') || { printf %s "$MARK"; exit 0; }; ' +
-                'FC=$(curl -fsS --max-time 15 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&' + forecastParams + '") || { printf %s "$MARK"; exit 0; }; ' +
-                'printf %s "$FC" | jq --argjson geo "$GEO" \'. + {geo: $geo}\' || printf %s "$MARK"';
-            argv = ["bash", "-c", script, "om-fetch", String(lat), String(lon), root.failMarkerNetwork];
+                'LAT="$1"; LON="$2"; NET="$3"; PARAMS="$4"; ' +
+                'FC=$(curl -fsS --max-time 15 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&$PARAMS") || { printf %s "$NET"; exit 0; }; ' +
+                'printf %s "$FC" | jq \'. + {geo: {name: "", country: ""}, fetchedAt: (now | floor)}\' || printf %s "$NET"';
+            fetcher.command = ["bash", "-c", script, "om-gps",
+                String(Number(root.location.lat)), String(Number(root.location.lon)),
+                root.failMarkerNetwork, root.requestParams];
         } else {
-            script =
+            const script =
                 'set -o pipefail; ' +
-                'CITY="$1"; NET="$2"; NOTFOUND="$3"; ' +
-                'ENC=$(printf %s "$CITY" | jq -sRr @uri) || { printf %s "$NET"; exit 0; }; ' +
-                'GEO_RAW=$(curl -fsS --max-time 15 "https://geocoding-api.open-meteo.com/v1/search?name=${ENC}&count=1&language=en&format=json") || { printf %s "$NET"; exit 0; }; ' +
-                'GEO=$(printf %s "$GEO_RAW" | jq -c \'if (.results // [] | length) == 0 then null else {latitude: .results[0].latitude, longitude: .results[0].longitude, name: .results[0].name} end\') || { printf %s "$NET"; exit 0; }; ' +
-                'if [ "$GEO" = "null" ] || [ -z "$GEO" ]; then printf %s "$NOTFOUND"; exit 0; fi; ' +
-                'LAT=$(printf %s "$GEO" | jq -r \'.latitude\'); ' +
-                'LON=$(printf %s "$GEO" | jq -r \'.longitude\'); ' +
-                'FC=$(curl -fsS --max-time 15 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&' + forecastParams + '") || { printf %s "$NET"; exit 0; }; ' +
-                'printf %s "$FC" | jq --argjson geo "$GEO" \'. + {geo: $geo}\' || printf %s "$NET"';
-            argv = ["bash", "-c", script, "om-fetch", root.city.trim(), root.failMarkerNetwork, root.failMarkerCity];
+                'CITY="$1"; NET="$2"; NOTFOUND="$3"; PARAMS="$4"; ' +
+                'GEO_RAW=$(curl -fsS --max-time 15 --get --data-urlencode "name=$CITY" --data "count=1&language=en&format=json" "https://geocoding-api.open-meteo.com/v1/search") || { printf %s "$NET"; exit 0; }; ' +
+                'GEO=$(printf %s "$GEO_RAW" | jq -c \'if (.results // [] | length) == 0 then null else (.results[0] | {name: .name, country: (.country // ""), latitude: .latitude, longitude: .longitude}) end\') || { printf %s "$NET"; exit 0; }; ' +
+                'if [ "$GEO" = "null" ]; then printf %s "$NOTFOUND"; exit 0; fi; ' +
+                'LAT=$(printf %s "$GEO" | jq -r .latitude); ' +
+                'LON=$(printf %s "$GEO" | jq -r .longitude); ' +
+                'FC=$(curl -fsS --max-time 15 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&$PARAMS") || { printf %s "$NET"; exit 0; }; ' +
+                'printf %s "$FC" | jq --argjson geo "$GEO" \'. + {geo: $geo, fetchedAt: (now | floor)}\' || printf %s "$NET"';
+            fetcher.command = ["bash", "-c", script, "om-city",
+                root.city.trim(), root.failMarkerNetwork, root.failMarkerCity,
+                root.requestParams];
         }
-
-        openMeteoFetcher.command = argv;
-        openMeteoFetcher.running = true;
+        fetcher.running = true;
     }
 
-    function getWeatherDescription(code) {
-        const codeInt = parseInt(code);
-        const descriptions = {
-            "113": Translation.tr("Clear"),
-            "116": Translation.tr("Partly Cloudy"),
-            "119": Translation.tr("Cloudy"),
-            "122": Translation.tr("Overcast"),
-            "143": Translation.tr("Mist"),
-            "176": Translation.tr("Patchy Rain"),
-            "200": Translation.tr("Thundery Outbreaks"),
-            "248": Translation.tr("Fog"),
-            "266": Translation.tr("Light Drizzle"),
-            "296": Translation.tr("Light Rain"),
-            "302": Translation.tr("Moderate Rain"),
-            "308": Translation.tr("Heavy Rain"),
-            "326": Translation.tr("Light Snow"),
-            "332": Translation.tr("Moderate Snow"),
-            "338": Translation.tr("Heavy Snow"),
-            "353": Translation.tr("Light Rain Shower"),
-            "389": Translation.tr("Heavy Rain with Thunder")
-        };
+    // --- formatting helpers ------------------------------------------------
 
-        if (descriptions[code]) {
-            return descriptions[code];
-        }
-
-        let keys = Object.keys(descriptions).map(Number).sort((a, b) => a - b);
-        let bestMatch = keys[0];
-
-        for (let i = 0; i < keys.length; i++) {
-            if (codeInt >= keys[i]) {
-                bestMatch = keys[i];
-            } else {
-                break;
-            }
-        }
-
-        return descriptions[bestMatch.toString()] || Translation.tr("Unknown");
+    function _round(value, fallback) {
+        return (typeof value === "number" && isFinite(value)) ? value : (fallback ?? 0);
     }
 
-    function _wmoToWwoCode(wmo) {
-        const map = {
-            0: "113", 1: "116", 2: "116", 3: "122",
-            45: "248", 48: "248",
-            51: "266", 53: "266", 55: "266", 56: "266", 57: "266",
-            61: "296", 63: "302", 65: "308", 66: "302", 67: "302",
-            71: "326", 73: "332", 75: "338", 77: "326",
-            80: "353", 81: "302", 82: "308", 85: "326", 86: "338",
-            95: "200", 96: "389", 99: "389"
-        };
-        return map[parseInt(wmo)] || "113";
+    function _fmtTemp(celsius) {
+        return root.useUSCS
+            ? Math.round(celsius * 9 / 5 + 32) + "°F"
+            : Math.round(celsius) + "°C";
     }
 
-    function _omWindDir(deg) {
-        if (deg === undefined || deg === null) return "N";
+    function _shortTemp(preformatted) {
+        return preformatted.replace(/°?[CF]$/, "") + "°";
+    }
+
+    function _fmtSpeed(kmh) {
+        return root.useUSCS
+            ? (kmh * 0.621371).toFixed(0) + " mph"
+            : Math.round(kmh) + " km/h";
+    }
+
+    function _fmtDistance(metres) {
+        return root.useUSCS
+            ? (metres / 1609.34).toFixed(1) + " mi"
+            : (metres / 1000).toFixed(1) + " km";
+    }
+
+    function _fmtPrecip(mm) {
+        return root.useUSCS
+            ? (mm * 0.0393701).toFixed(2) + " in"
+            : mm.toFixed(1) + " mm";
+    }
+
+    function _fmtPressure(hPa) {
+        return root.useUSCS
+            ? (hPa * 0.02953).toFixed(2) + " inHg"
+            : Math.round(hPa) + " hPa";
+    }
+
+    function _windDir(deg) {
+        if (deg === undefined || deg === null) return "";
         const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
         const idx = Math.round(((deg % 360 + 360) % 360) / 45) % 8;
         return dirs[idx];
     }
 
-    function _refineOpenMeteo(parsed) {
-        const cur = parsed.current || {};
-        const daily = parsed.daily || {};
-        const hourly = parsed.hourly || {};
-        const geo = parsed.geo || {};
+    function _renderFromCache() {
+        if (root._lastRaw) root._refine(root._lastRaw);
+    }
 
-        const wCode = root._wmoToWwoCode(cur.weather_code);
-        const tC = cur.temperature_2m;
-        const fC = cur.apparent_temperature;
+    // --- WMO weather codes -------------------------------------------------
+
+    function getWmoDescription(wmo) {
+        const code = parseInt(wmo);
+        const descriptions = {
+            0: Translation.tr("Clear sky"),
+            1: Translation.tr("Mainly clear"),
+            2: Translation.tr("Partly cloudy"),
+            3: Translation.tr("Overcast"),
+            45: Translation.tr("Fog"),
+            48: Translation.tr("Depositing rime fog"),
+            51: Translation.tr("Light drizzle"),
+            53: Translation.tr("Moderate drizzle"),
+            55: Translation.tr("Dense drizzle"),
+            56: Translation.tr("Light freezing drizzle"),
+            57: Translation.tr("Dense freezing drizzle"),
+            61: Translation.tr("Slight rain"),
+            63: Translation.tr("Moderate rain"),
+            65: Translation.tr("Heavy rain"),
+            66: Translation.tr("Light freezing rain"),
+            67: Translation.tr("Heavy freezing rain"),
+            71: Translation.tr("Slight snow"),
+            73: Translation.tr("Moderate snow"),
+            75: Translation.tr("Heavy snow"),
+            77: Translation.tr("Snow grains"),
+            80: Translation.tr("Slight rain showers"),
+            81: Translation.tr("Moderate rain showers"),
+            82: Translation.tr("Violent rain showers"),
+            85: Translation.tr("Slight snow showers"),
+            86: Translation.tr("Heavy snow showers"),
+            95: Translation.tr("Thunderstorm"),
+            96: Translation.tr("Thunderstorm with slight hail"),
+            99: Translation.tr("Thunderstorm with heavy hail")
+        };
+        return descriptions[code] || Translation.tr("Unknown");
+    }
+
+    /**
+     * Kept for callers that still pass a legacy wttr.in/WWO code (extensions,
+     * older cards). Current UI passes WMO codes, which are 0-99 and therefore
+     * cannot collide with the WWO range.
+     */
+    function getWeatherDescription(code) {
+        const codeInt = parseInt(code);
+        if (!isFinite(codeInt)) return Translation.tr("Unknown");
+        if (codeInt <= 99) return root.getWmoDescription(codeInt);
+
+        const descriptions = {
+            113: Translation.tr("Clear"),
+            116: Translation.tr("Partly Cloudy"),
+            119: Translation.tr("Cloudy"),
+            122: Translation.tr("Overcast"),
+            143: Translation.tr("Mist"),
+            176: Translation.tr("Patchy Rain"),
+            200: Translation.tr("Thundery Outbreaks"),
+            248: Translation.tr("Fog"),
+            266: Translation.tr("Light Drizzle"),
+            296: Translation.tr("Light Rain"),
+            302: Translation.tr("Moderate Rain"),
+            308: Translation.tr("Heavy Rain"),
+            326: Translation.tr("Light Snow"),
+            332: Translation.tr("Moderate Snow"),
+            338: Translation.tr("Heavy Snow"),
+            353: Translation.tr("Light Rain Shower"),
+            389: Translation.tr("Heavy Rain with Thunder")
+        };
+        if (descriptions[codeInt]) return descriptions[codeInt];
+
+        const keys = Object.keys(descriptions).map(Number).sort((a, b) => a - b);
+        let bestMatch = keys[0];
+        for (let i = 0; i < keys.length; i++) {
+            if (codeInt >= keys[i]) bestMatch = keys[i];
+            else break;
+        }
+        return descriptions[bestMatch.toString()] || Translation.tr("Unknown");
+    }
+
+    // --- response handling -------------------------------------------------
+
+    function _refine(payload) {
+        const cur = payload.current || {};
+        const daily = payload.daily || {};
+        const hourly = payload.hourly || {};
+        const geo = payload.geo || {};
+
+        // past_days puts the current day in the middle of the arrays, not at [0].
+        const todayIso = String(cur.time || "").slice(0, 10);
+        const dailyTimes = daily.time || [];
+        let todayIdx = dailyTimes.findIndex(t => String(t) === todayIso);
+        if (todayIdx < 0) todayIdx = Math.min(92, Math.max(0, dailyTimes.length - 1));
+
+        const tempC = root._round(cur.temperature_2m, 0);
+        const feelsC = root._round(cur.apparent_temperature, tempC);
+        const highC = root._round(daily.temperature_2m_max ? daily.temperature_2m_max[todayIdx] : tempC, tempC);
+        const lowC = root._round(daily.temperature_2m_min ? daily.temperature_2m_min[todayIdx] : tempC, tempC);
+        const humidity = Math.round(root._round(cur.relative_humidity_2m, 0));
+        const windKmh = root._round(cur.wind_speed_10m, 0);
+        const gustKmh = root._round(cur.wind_gusts_10m, windKmh);
+        const precipMm = root._round(cur.precipitation, 0);
+        const rainChance = Math.round(root._round(daily.precipitation_probability_max ? daily.precipitation_probability_max[todayIdx] : 0, 0));
+        const wmo = root._round(cur.weather_code, -1);
+
+        const temp = root._fmtTemp(tempC);
+        const feels = root._fmtTemp(feelsC);
+        const high = root._fmtTemp(highC);
+        const low = root._fmtTemp(lowC);
 
         const out = {};
-        out.uv = cur.uv_index !== undefined ? cur.uv_index : 0;
-        out.humidity = (cur.relative_humidity_2m !== undefined ? cur.relative_humidity_2m : 0) + "%";
-        out.sunrise = (daily.sunrise && daily.sunrise[0]) ? daily.sunrise[0].slice(11, 16) : "0.0";
-        out.sunset = (daily.sunset && daily.sunset[0]) ? daily.sunset[0].slice(11, 16) : "0.0";
-        // Open-Meteo reports sunrise/sunset on the location's clock and echoes its
-        // UTC offset; keeping the offset lets the sun arc stay right when the
-        // machine's clock sits in another timezone.
-        out.utcOffsetSeconds = parsed.utc_offset_seconds !== undefined ? Number(parsed.utc_offset_seconds) : undefined;
-        out.windDir = root._omWindDir(cur.wind_direction_10m);
-        out.wCode = wCode;
-        out.wDesc = root.getWeatherDescription(wCode);
-        out.city = geo.name || root.data.city || Translation.tr("Current Location");
-
-        if (root.useUSCS) {
-            out.wind = (cur.wind_speed_10m !== undefined ? (cur.wind_speed_10m * 0.621371).toFixed(1) : "0") + " mph";
-            out.precip = (cur.precipitation !== undefined ? (cur.precipitation * 0.0393701).toFixed(2) : "0") + " in";
-            out.visib = (cur.visibility !== undefined ? (cur.visibility / 1609).toFixed(1) : "0") + " mi";
-            // hPa → inHg so the unit matches the wttr.in path.
-            out.press = (cur.pressure_msl !== undefined ? (cur.pressure_msl * 0.02953).toFixed(2) : "0") + " inHg";
-            out.temp = (tC !== undefined ? Math.round(tC * 9/5 + 32) : 0) + "°F";
-            out.tempFeelsLike = (fC !== undefined ? Math.round(fC * 9/5 + 32) : 0) + "°F";
-        } else {
-            out.wind = (cur.wind_speed_10m !== undefined ? cur.wind_speed_10m : 0) + " km/h";
-            out.precip = (cur.precipitation !== undefined ? cur.precipitation : 0) + " mm";
-            out.visib = (cur.visibility !== undefined ? (cur.visibility / 1000).toFixed(1) : "0") + " km";
-            out.press = (cur.pressure_msl !== undefined ? cur.pressure_msl : 0) + " hPa";
-            out.temp = (tC !== undefined ? Math.round(tC) : 0) + "°C";
-            out.tempFeelsLike = (fC !== undefined ? Math.round(fC) : 0) + "°C";
-        }
+        out.hasData = true;
+        out.city = geo.name
+            || (root.gpsActive ? Translation.tr("Current location") : (root.data.city || Translation.tr("Current location")));
+        out.country = geo.country || "";
+        out.cityLabel = out.country ? `${out.city}, ${out.country}` : out.city;
+        out.wmo = wmo;
+        // wCode mirrors wmo for cards and extensions that only know wCode.
+        out.wCode = String(wmo);
+        out.wDesc = root.getWmoDescription(wmo);
+        out.isDay = cur.is_day === undefined ? true : Number(cur.is_day) === 1;
+        out.temp = temp;
+        out.tempShort = root._shortTemp(temp);
+        out.tempValue = tempC;
+        out.tempFeelsLike = feels;
+        out.tempFeelsLikeShort = root._shortTemp(feels);
+        out.tempFeelsLikeValue = feelsC;
+        out.high = high;
+        out.highShort = root._shortTemp(high);
+        out.highValue = highC;
+        out.low = low;
+        out.lowShort = root._shortTemp(low);
+        out.lowValue = lowC;
+        out.rainChance = rainChance + "%";
+        out.rainChanceValue = rainChance;
+        // `cr` is the key the background widget has always read for rain.
+        out.cr = out.rainChance;
+        out.humidity = humidity + "%";
+        out.humidityValue = humidity;
+        out.wind = root._fmtSpeed(windKmh);
+        out.windValue = windKmh;
+        out.windDir = root._windDir(cur.wind_direction_10m);
+        // Meteorological bearing: where the wind comes FROM (null-safe).
+        out.windDeg = root._round(cur.wind_direction_10m, 0) || 0;
+        out.gusts = root._fmtSpeed(gustKmh);
+        out.gustsValue = gustKmh;
+        out.precip = root._fmtPrecip(precipMm);
+        out.precipValue = precipMm;
+        out.uv = Math.round(root._round(cur.uv_index, 0) * 10) / 10;
+        out.visib = root._fmtDistance(root._round(cur.visibility, 0));
+        out.visibValue = root._round(cur.visibility, 0) / 1000;
+        out.press = root._fmtPressure(root._round(cur.pressure_msl, 0));
+        out.pressValue = root._round(cur.pressure_msl, 0);
+        out.dewPoint = root._fmtTemp(root._round(cur.dew_point_2m, tempC));
+        out.dewPointValue = root._round(cur.dew_point_2m, tempC);
+        // Sunrise/sunset arrive on the location's clock as an ISO local time.
+        out.sunrise = daily.sunrise && daily.sunrise[todayIdx] ? String(daily.sunrise[todayIdx]).slice(11, 16) : "";
+        out.sunset = daily.sunset && daily.sunset[todayIdx] ? String(daily.sunset[todayIdx]).slice(11, 16) : "";
+        // Raw local ISO times for the sun arc; the formatted strings above are
+        // what the readouts show.
+        out.sunriseIso = daily.sunrise && daily.sunrise[todayIdx] ? String(daily.sunrise[todayIdx]) : "";
+        out.sunsetIso = daily.sunset && daily.sunset[todayIdx] ? String(daily.sunset[todayIdx]) : "";
+        // The sun arc uses this to place "now" on the location's clock.
+        out.utcOffsetSeconds = payload.utc_offset_seconds !== undefined ? Number(payload.utc_offset_seconds) : undefined;
+        // The forecast echoes the coordinates it resolved (city or GPS); the
+        // page uses them for the moon's altitude.
+        out.latitude = Number(payload.latitude) || 0;
+        out.longitude = Number(payload.longitude) || 0;
+        out.timezone = payload.timezone || "";
+        out.observedAt = cur.time || "";
         out.lastRefresh = DateTime.time;
         root.data = out;
 
-        // Daily forecast: 3 days, °C source, both unit families derived locally.
+        // Daily forecast: the whole Open-Meteo range. Both unit families are
+        // derived locally so a unit switch does not need another request.
         const dailyOut = [];
-        const times = daily.time || [];
-        for (let i = 0; i < times.length; i++) {
-            const cMax = daily.temperature_2m_max ? daily.temperature_2m_max[i] : 0;
-            const cMin = daily.temperature_2m_min ? daily.temperature_2m_min[i] : 0;
+        const dTimes = daily.time || [];
+        for (let i = 0; i < dTimes.length; i++) {
+            const cMax = root._round(daily.temperature_2m_max ? daily.temperature_2m_max[i] : 0, 0);
+            const cMin = root._round(daily.temperature_2m_min ? daily.temperature_2m_min[i] : 0, 0);
+            const maxF = Math.round(cMax * 9 / 5 + 32);
+            const minF = Math.round(cMin * 9 / 5 + 32);
+            const code = root._round(daily.weather_code ? daily.weather_code[i] : -1, -1);
             dailyOut.push({
-                date: times[i],
+                date: dTimes[i],
+                code: code,
                 maxC: Math.round(cMax).toString(),
                 minC: Math.round(cMin).toString(),
-                maxF: Math.round(cMax * 9/5 + 32).toString(),
-                minF: Math.round(cMin * 9/5 + 32).toString(),
-                code: root._wmoToWwoCode(daily.weather_code ? daily.weather_code[i] : 0)
+                maxF: maxF.toString(),
+                minF: minF.toString(),
+                maxValue: cMax,
+                minValue: cMin,
+                precipProb: Math.round(root._round(daily.precipitation_probability_max ? daily.precipitation_probability_max[i] : 0, 0)),
+                precipSum: root._round(daily.precipitation_sum ? daily.precipitation_sum[i] : 0, 0),
+                uvMax: root._round(daily.uv_index_max ? daily.uv_index_max[i] : 0, 0),
+                windMax: root._round(daily.wind_speed_10m_max ? daily.wind_speed_10m_max[i] : 0, 0),
+                gustMax: root._round(daily.wind_gusts_10m_max ? daily.wind_gusts_10m_max[i] : 0, 0),
+                sunrise: daily.sunrise && daily.sunrise[i] ? String(daily.sunrise[i]).slice(11, 16) : "",
+                sunset: daily.sunset && daily.sunset[i] ? String(daily.sunset[i]).slice(11, 16) : ""
             });
         }
-        root.forecastDaily = dailyOut;
+        root.forecastDailyAll = dailyOut;
+        root.todayIndex = todayIdx;
+        root.todayDate = dailyOut[todayIdx] ? dailyOut[todayIdx].date : todayIso;
+        root.forecastDaily = dailyOut.slice(todayIdx, todayIdx + 7);
 
-        // Hourly forecast: starting from current hour, up to 24 entries.
-        const hourlyOut = [];
+        // Hourly: the whole range for day navigation, plus the same 24-hour
+        // slice (starting at the current hour) the bar and older cards read.
+        // Compare the hour prefix instead of the full timestamp so the entry
+        // for the hour in progress (16:00 vs the observation at 16:30) is
+        // included.
         const hTimes = hourly.time || [];
         const hTemps = hourly.temperature_2m || [];
         const hCodes = hourly.weather_code || [];
-        const nowHour = new Date().getHours();
-        let startIdx = hTimes.findIndex(iso => parseInt(iso.slice(11, 13)) >= nowHour);
+        const hPrecip = hourly.precipitation || [];
+        const hPrecipProb = hourly.precipitation_probability || [];
+        const hIsDay = hourly.is_day || [];
+        const currentHour = String(cur.time || "").slice(0, 13);
+        let startIdx = hTimes.findIndex(t => String(t).slice(0, 13) >= currentHour);
         if (startIdx < 0) startIdx = 0;
-        const end = Math.min(startIdx + 24, hTimes.length);
-        for (let j = startIdx; j < end; j++) {
-            const iso = hTimes[j];
-            const c = hTemps[j] !== undefined ? hTemps[j] : 0;
-            hourlyOut.push({
-                // Match wttr.in's "0"/"300"/"600"/... format for downstream filtering.
-                time: (parseInt(iso.slice(11, 13)) * 100).toString(),
+        const hourlyAll = [];
+        for (let j = 0; j < hTimes.length; j++) {
+            const iso = String(hTimes[j]);
+            const c = root._round(hTemps[j], 0);
+            const hour = parseInt(iso.slice(11, 13));
+            hourlyAll.push({
+                iso: iso,
+                date: iso.slice(0, 10),
+                // Legacy "900"/"1500" slot format kept for older cards.
+                time: (hour * 100).toString(),
+                hour: hour,
                 tempC: Math.round(c).toString(),
-                tempF: Math.round(c * 9/5 + 32).toString(),
-                code: root._wmoToWwoCode(hCodes[j])
+                tempF: Math.round(c * 9 / 5 + 32).toString(),
+                tempValue: c,
+                code: root._round(hCodes[j], -1),
+                isDay: hIsDay[j] === undefined ? true : Number(hIsDay[j]) === 1,
+                precipProb: Math.round(root._round(hPrecipProb[j], 0)),
+                precip: root._round(hPrecip[j], 0)
             });
         }
-        root.forecastHourly = hourlyOut;
+        root.forecastHourlyAll = hourlyAll;
+        root.forecastHourly = hourlyAll.slice(startIdx, startIdx + 24);
+
+        root.lastError = "";
     }
 
     Component.onCompleted: {
-        // Config loads asynchronously, so fetching here would use the default
-        // provider with an empty city: that is a request for the weather of no
-        // place in particular, and its failure at login is what used to pop
-        // "weather service unreachable" before the real config was even read.
+        // Config loads asynchronously, so fetching here would use an empty city:
+        // that is a request for the weather of no place in particular, and its
+        // failure at login is what used to pop "weather service unreachable"
+        // before the real config was even read.
         if (Config.ready) startupFetchTimer.start();
         if (!root.gpsActive) return;
         console.info("[WeatherService] Starting the GPS service.");
@@ -449,8 +587,8 @@ Singleton {
     }
 
     // Belt and braces for the case where the saved config happens to equal the
-    // defaults: then no city/provider change fires, and without this the service
-    // would wait for a GPS fix, or the ten minute timer, to fetch anything.
+    // defaults: then no city change fires, and without this the service would
+    // wait for a GPS fix, or the ten minute timer, to fetch anything.
     Timer {
         id: startupFetchTimer
         interval: 2000
@@ -479,14 +617,18 @@ Singleton {
                     return;
                 }
                 try {
-                    const parsedData = JSON.parse(text);
+                    const parsed = JSON.parse(text);
                     root._fetchRetries = 0;
-                    root._lastRawWttr = parsedData;
-                    root._lastRawOpenMeteo = null;
-                    root.refineData(parsedData);
-                    root.forecastDaily = parsedData.daily || [];
-                    root.forecastHourly = parsedData.hourly || [];
+                    root._lastRaw = parsed;
+                    root._refine(parsed);
                 } catch (e) {
+                    // A fetch cancelled by a newer one can leave a partial
+                    // prefix on stdout; that is not a corrupt forecast. Only a
+                    // complete-looking body earns a parse-error notification.
+                    if (!status.startsWith("{") || !status.endsWith("}")) {
+                        console.info("[WeatherService] ignoring a partial response from a superseded fetch");
+                        return;
+                    }
                     console.error(`[WeatherService] ${e.message}`);
                     root._reportFetchFailure(Translation.tr("Could not parse weather response."));
                 }
@@ -495,39 +637,6 @@ Singleton {
         }
         stderr: StdioCollector {
             id: fetcherStderr
-        }
-    }
-
-    Process {
-        id: openMeteoFetcher
-        command: ["bash", "-c", ""]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (text.length === 0) {
-                    // Nothing on stdout: this request was cancelled by a newer one,
-                    // which kills it before it can print anything. Not a failure.
-                    return;
-                }
-                const status = text.trim();
-                if (status === root.failMarkerNetwork || status === root.failMarkerCity) {
-                    root._handleFetchFailure(root._failureMessage(status));
-                    return;
-                }
-                try {
-                    const parsed = JSON.parse(text);
-                    root._fetchRetries = 0;
-                    root._lastRawOpenMeteo = parsed;
-                    root._lastRawWttr = null;
-                    root._refineOpenMeteo(parsed);
-                } catch (e) {
-                    console.error(`[WeatherService] Open-Meteo parse error: ${e.message}`);
-                    root._reportFetchFailure(Translation.tr("Could not parse weather response."));
-                }
-                root.forecastLoading = false;
-            }
-        }
-        stderr: StdioCollector {
-            id: openMeteoFetcherStderr
         }
     }
 
@@ -546,7 +655,6 @@ Singleton {
                     lat: position.coordinate.latitude,
                     lon: position.coordinate.longitude
                 };
-                // console.info(`📍 Location: ${position.coordinate.latitude}, ${position.coordinate.longitude}`);
                 root.getData();
                 // if can't get initialized with valid location deactivate the GPS
             } else {

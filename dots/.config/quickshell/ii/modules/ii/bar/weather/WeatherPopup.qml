@@ -10,61 +10,20 @@ import qs.modules.ii.bar
 StyledPopup {
     id: root
     popupRadius: Appearance.rounding.large
+    // The footer carries a refresh button and the attribution link, so the
+    // popup must stay open while the pointer is inside it.
+    stickyHover: true
 
     required property bool compact
-    property bool compactMode: Config.options.bar.tooltips.compactPopups
     property int cardMargins: 14
 
-    readonly property var forecastData: Weather.forecastDaily
+    readonly property var w: Weather.data
     readonly property var hourlyData: Weather.forecastHourly
+    readonly property var dailyData: Weather.forecastDaily
     readonly property bool forecastLoading: Weather.forecastLoading
-    property int maxHourlyBars: 5
 
-    property var filteredHourlyData: {
-        if (hourlyData.length === 0) return [];
-        let stepHours = 3;
-        if (hourlyData.length >= 2) {
-            const h0 = Math.floor(parseInt(hourlyData[0].time) / 100);
-            const h1 = Math.floor(parseInt(hourlyData[1].time) / 100);
-            const diff = (h1 - h0 + 24) % 24;
-            if (diff > 0) stepHours = diff;
-        }
-        const currentHr = new Date().getHours();
-        const currentSlot = Math.floor(currentHr / stepHours) * stepHours;
-        let futureHours = [];
-        let passedMidnight = false;
-        for (let i = 0; i < hourlyData.length; i++) {
-            const item = hourlyData[i];
-            const itemHour = Math.floor(parseInt(item.time) / 100);
-            if (i > 0 && itemHour < Math.floor(parseInt(hourlyData[i - 1].time) / 100))
-                passedMidnight = true;
-            if (passedMidnight || itemHour >= currentSlot)
-                futureHours.push(item);
-        }
-        return futureHours.slice(0, maxHourlyBars);
-    }
-
-    function getDayName(dateStr, index) {
-        if (index === 0) return Translation.tr("Today");
-        if (index === 1) return Translation.tr("Tomorrow");
-        const date = new Date(dateStr);
-        const days = [Translation.tr("Sun"), Translation.tr("Mon"), Translation.tr("Tue"), Translation.tr("Wed"), Translation.tr("Thu"), Translation.tr("Fri"), Translation.tr("Sat")];
-        return days[date.getDay()];
-    }
-
-    function formatHour(timeStr) {
-        const hour = Math.floor(parseInt(timeStr) / 100);
-        return hour.toString().padStart(2, '0') + ":00";
-    }
-
-    function getHourlyTempRange() {
-        const data = filteredHourlyData.length > 0 ? filteredHourlyData : hourlyData;
-        if (data.length === 0) return { min: 0, max: 100 };
-        const temps = data.map(h => Weather.useUSCS ? parseInt(h.tempF) : parseInt(h.tempC));
-        const min = Math.min(...temps);
-        const max = Math.max(...temps);
-        const padding = Math.max(2, (max - min) * 0.2);
-        return { min: min - padding, max: max + padding };
+    function updatedText() {
+        return root.w.lastRefresh ? Translation.tr("Updated %1").arg(root.w.lastRefresh) : ""
     }
 
     contentItem: ColumnLayout {
@@ -72,10 +31,10 @@ StyledPopup {
         anchors.centerIn: parent
         spacing: 8
 
-        // Premium hero card with gradient background
+        // Current conditions
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 130
+            Layout.preferredHeight: 118
             radius: Appearance.rounding.normal
 
             gradient: Gradient {
@@ -85,136 +44,101 @@ StyledPopup {
 
             Item {
                 anchors.fill: parent
-                anchors.margins: 16
+                anchors.margins: 14
 
-                // City name and description
                 ColumnLayout {
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    anchors.topMargin: -4
-                    spacing: -2
+                    spacing: -1
 
                     StyledText {
-                        text: Weather.data?.city || "--"
+                        text: root.w.cityLabel || Translation.tr("Current location")
                         font.pixelSize: Appearance.font.pixelSize.normal
                         font.weight: Font.DemiBold
                         color: Appearance.colors.colOnLayer0
+                        elide: Text.ElideRight
                     }
 
                     StyledText {
-                        text: Weather.data?.wDesc || "--"
+                        text: root.w.wDesc || "--"
                         font.pixelSize: Appearance.font.pixelSize.smaller
                         color: Appearance.colors.colOnLayer0
-                        opacity: 0.6
+                        opacity: 0.65
+                        elide: Text.ElideRight
                     }
                 }
 
-                // Large temperature
-                RowLayout {
-                    anchors.left: parent.left
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: -6
-                    spacing: 4
-
-                    StyledText {
-                        text: Weather.data?.temp || "--"
-                        font.pixelSize: 48
-                        font.weight: Font.Light
-                        color: Appearance.colors.colOnLayer0
-                    }
-                }
-
-                // Weather icon
                 MaterialSymbol {
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.topMargin: -2
                     fill: 0
-                    text: Icons.getWeatherIcon(Weather.data?.wCode) || "cloud"
-                    iconSize: 40
+                    text: Icons.getWeatherIcon(root.w.wmo, root.w.isDay) || "cloud"
+                    iconSize: 38
                     color: Appearance.colors.colPrimary
                 }
 
-                // Sunrise/sunset
-                ColumnLayout {
-                    anchors.right: parent.right
+                RowLayout {
+                    anchors.left: parent.left
                     anchors.bottom: parent.bottom
-                    anchors.rightMargin: 4
-                    anchors.bottomMargin: -2
-                    spacing: -2
+                    spacing: 10
 
-                    RowLayout {
-                        spacing: 4
-                        Layout.alignment: Qt.AlignRight
-                        MaterialSymbol {
-                            text: "wb_twilight"
-                            iconSize: Appearance.font.pixelSize.smaller
-                            color: Appearance.colors.colPrimary
-                        }
-                        StyledText {
-                            text: Weather.data?.sunrise || "--"
-                            font.pixelSize: Appearance.font.pixelSize.smallest
-                            color: Appearance.colors.colOnLayer0
-                            opacity: 0.8
-                        }
+                    StyledText {
+                        text: root.w.temp || "--"
+                        font.pixelSize: 42
+                        font.weight: Font.Light
+                        color: Appearance.colors.colOnLayer0
                     }
 
-                    RowLayout {
-                        spacing: 4
-                        Layout.alignment: Qt.AlignRight
-                        MaterialSymbol {
-                            text: "bedtime"
-                            iconSize: Appearance.font.pixelSize.smaller
-                            color: Appearance.colors.colPrimary
-                        }
+                    ColumnLayout {
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: -2
+
                         StyledText {
-                            text: Weather.data?.sunset || "--"
+                            text: Translation.tr("Feels %1").arg(root.w.tempFeelsLikeShort || "--")
                             font.pixelSize: Appearance.font.pixelSize.smallest
                             color: Appearance.colors.colOnLayer0
-                            opacity: 0.8
+                            opacity: 0.75
+                        }
+
+                        StyledText {
+                            text: root.w.hasData ? `↑${root.w.highShort} ↓${root.w.lowShort}` : ""
+                            font.pixelSize: Appearance.font.pixelSize.smallest
+                            color: Appearance.colors.colOnLayer0
+                            opacity: 0.75
                         }
                     }
                 }
-            }
-        }
 
-        // Quick stats row
-        GridLayout {
-            visible: !root.compact
-            Layout.fillWidth: true
-            columns: 3
-            rowSpacing: 4
-            columnSpacing: 4
-            uniformCellWidths: true
+                RowLayout {
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    spacing: 3
 
-            Layout.leftMargin: 2
-            Layout.rightMargin: 2
+                    MaterialSymbol {
+                        iconSize: Appearance.font.pixelSize.smallest
+                        text: "water_drop"
+                        color: Appearance.colors.colPrimary
+                    }
 
-            MetricCard {
-                title: Translation.tr("Wind")
-                symbol: "air"
-                value: Weather.data?.wind || "--"
-            }
-            MetricCard {
-                title: Translation.tr("Humidity")
-                symbol: "humidity_low"
-                value: Weather.data?.humidity || "--"
-            }
-            MetricCard {
-                title: Translation.tr("UV Index")
-                symbol: "wb_sunny"
-                value: Weather.data?.uv?.toFixed(1) || "--"
+                    StyledText {
+                        text: root.w.rainChance || "--"
+                        font.pixelSize: Appearance.font.pixelSize.smallest
+                        color: Appearance.colors.colPrimary
+                    }
+                }
             }
         }
 
         HourlyForecast {
             visible: !root.compact
+            hours: root.hourlyData.slice(0, 8)
+            hourlyChartHeight: 124
             showDivider: false
             spacing: 6
 
             icon: "schedule"
-            title: Translation.tr("Hourly")
-            headerExtraText: Translation.tr("Last refresh: %1").arg(Weather.data?.lastRefresh || "--")
+            title: Translation.tr("Next hours")
+            headerExtraText: root.updatedText()
 
             shapeString: "Clover4Leaf"
             shapeColor: Appearance.colors.colSecondaryContainer
@@ -224,26 +148,79 @@ StyledPopup {
             margins: root.cardMargins
         }
 
-        MetricsGrid {
-            visible: !root.compact
-            Layout.fillWidth: true
-            columns: 2
-            rowSpacing: 8
-            columnSpacing: 8
-            uniformCellWidths: true
-        }
-
         InDayForecast {
             visible: !root.compact
             Layout.minimumWidth: 360
             margins: root.cardMargins
-            spacing: 8
+            spacing: 6
+            maxDays: 5
+            rowHeight: 24
             shapeString: "Cookie6Sided"
             shapeColor: Appearance.colors.colSecondaryContainer
             symbolColor: Appearance.colors.colOnSecondaryContainer
             showDivider: false
-            title: Translation.tr("Forecast")
+            title: Translation.tr("7-day forecast")
             icon: "calendar_month"
+        }
+
+        MetricsGrid {
+            visible: !root.compact
+            Layout.fillWidth: true
+            columns: 2
+            rowSpacing: 6
+            columnSpacing: 6
+            uniformCellWidths: true
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 2
+            Layout.rightMargin: 2
+            spacing: 6
+
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: attribution.implicitHeight
+
+                StyledText {
+                    id: attribution
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Translation.tr("Weather data by Open-Meteo.com")
+                    font.pixelSize: Appearance.font.pixelSize.smallest
+                    color: Appearance.colors.colOnSurfaceVariant
+                    opacity: 0.8
+                    elide: Text.ElideRight
+                    width: parent.width
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Qt.openUrlExternally("https://open-meteo.com/")
+                }
+            }
+
+            StyledText {
+                text: root.updatedText()
+                font.pixelSize: Appearance.font.pixelSize.smallest
+                color: Appearance.colors.colOnSurfaceVariant
+                opacity: 0.7
+            }
+
+            RippleButton {
+                implicitWidth: 26
+                implicitHeight: 26
+                buttonRadius: Appearance.rounding.full
+                onClicked: Weather.getData()
+
+                contentItem: MaterialSymbol {
+                    anchors.centerIn: parent
+                    text: "refresh"
+                    iconSize: Appearance.font.pixelSize.small
+                    color: Appearance.colors.colOnSurfaceVariant
+                }
+            }
         }
     }
 }

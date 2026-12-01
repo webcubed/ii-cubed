@@ -871,7 +871,8 @@ Singleton {
                     property string city: "" // When 'enableGPS' is false
                     property bool useUSCS: false // Instead of metric (SI) units
                     property int fetchInterval: 10 // minutes
-                    property string provider: "wttr" // "wttr" | "open-meteo"
+                    // Weather comes from Open-Meteo; there is no provider choice
+                    // because the old wttr.in path reported coarser conditions.
                 }
                 property JsonObject indicators: JsonObject {
                     property JsonObject notifications: JsonObject {

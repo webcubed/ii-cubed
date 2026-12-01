@@ -294,28 +294,12 @@ ContentPage {
         icon: "weather_mix"
         title: Translation.tr("Weather")
 
-        ContentSubsection {
-            title: Translation.tr("Provider")
-            tooltip: Translation.tr("wttr.in is the default; switch to Open-Meteo if weather data looks wrong for your country.")
-
-            ConfigSelectionArray {
-                currentValue: Config.options.bar.weather.provider
-                onSelected: newValue => {
-                    Config.options.bar.weather.provider = newValue;
-                }
-                options: [
-                    {
-                        displayName: "wttr.in",
-                        icon: "cloud",
-                        value: "wttr"
-                    },
-                    {
-                        displayName: "Open-Meteo",
-                        icon: "public",
-                        value: "open-meteo"
-                    }
-                ]
-            }
+        StyledText {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: Translation.tr("Weather data comes from Open-Meteo (free, no API key).")
+            font.pixelSize: Appearance.font.pixelSize.small
+            color: Appearance.colors.colSubtext
         }
 
         ConfigRow {

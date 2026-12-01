@@ -5,106 +5,124 @@ import qs.services
 import qs.modules.common
 import qs.modules.common.widgets
 
+/**
+ * Next hours as a compact chart: one column per hour, each with the condition
+ * icon, temperature and rain probability. The columns share a temperature
+ * scale, so the shape of the day is readable at a glance, while the rain
+ * percentage is spelled out instead of being hidden behind a colour.
+ */
 SectionCard {
     id: hourlyForecastCard
-    property int hourlyChartHeight: 145
+    property int hourlyChartHeight: 142
+    property var hours: Weather.forecastHourly.slice(0, 8)
+
+    readonly property var tempRange: {
+        if (hours.length === 0) return { min: 0, max: 1 };
+        const temps = hours.map(h => h.tempValue);
+        const min = Math.min.apply(null, temps);
+        const max = Math.max.apply(null, temps);
+        const padding = Math.max(2, (max - min) * 0.2);
+        return { min: min - padding, max: max + padding };
+    }
+    readonly property real span: Math.max(tempRange.max - tempRange.min, 1)
+
+    function hourLabel(item, index) {
+        if (index === 0) return Translation.tr("Now");
+        return String(item.hour).padStart(2, "0") + ":00";
+    }
 
     Item {
         id: chartArea
         Layout.fillWidth: true
         Layout.preferredHeight: hourlyForecastCard.hourlyChartHeight
-        visible: !root.forecastLoading && root.filteredHourlyData.length > 0
-
-        property var tempRange: root.getHourlyTempRange()
-        property real tempSpan: Math.max(tempRange.max - tempRange.min, 1)
+        visible: !Weather.forecastLoading && hourlyForecastCard.hours.length > 0
 
         RowLayout {
             anchors.fill: parent
-            spacing: 6
+            spacing: 5
 
             Repeater {
-                model: root.filteredHourlyData
+                model: hourlyForecastCard.hours
 
                 Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
                     required property var modelData
                     required property int index
 
-                    property int hourValue: Math.floor(parseInt(modelData.time) / 100)
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
                     property bool isCurrentHour: index === 0
-                    property real temp: Weather.useUSCS ? parseInt(modelData.tempF) : parseInt(modelData.tempC)
-                    property var parentTempRange: chartArea.tempRange
-                    property real parentTempSpan: chartArea.tempSpan
-                    property real normalized: (temp - parentTempRange.min) / parentTempSpan
-                    // Bar height: 45% min to 100% max for better visual contrast
-                    property real availableBarSpace: parent.height - timeLabel.height + 10
-                    property real barHeight: availableBarSpace * (0.45 + normalized * 0.55)
+                    property real normalized: (modelData.tempValue - hourlyForecastCard.tempRange.min) / hourlyForecastCard.span
+                    property real availableBarSpace: parent.height - hourLabel.height - 2
+                    property real barHeight: Math.max(28, availableBarSpace * (0.45 + normalized * 0.55))
 
                     StyledText {
-                        id: timeLabel
+                        id: hourLabel
                         anchors.bottom: parent.bottom
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: root.formatHour(modelData.time)
-                        font.pixelSize: Appearance.font.pixelSize.smaller
+                        text: hourlyForecastCard.hourLabel(modelData, index)
+                        font.pixelSize: Appearance.font.pixelSize.smallest
                         font.weight: isCurrentHour ? Font.Bold : Font.Normal
                         color: isCurrentHour ? Appearance.colors.colPrimary : Appearance.colors.colOnSurfaceVariant
                     }
 
                     Rectangle {
-                        anchors.bottom: timeLabel.top
-                        anchors.bottomMargin: 4
+                        anchors.bottom: hourLabel.top
+                        anchors.bottomMargin: 3
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: parent.width
-                        height: root.active ? barHeight : 0 
-                        radius: Appearance.rounding.normal
+                        height: barHeight
+                        radius: Appearance.rounding.small
                         color: isCurrentHour ? Appearance.colors.colPrimaryContainer : Appearance.colors.colSecondaryContainer
 
-
                         Behavior on height {
-                            animation: Appearance.animation.elementMoveSlow.numberAnimation.createObject(this) 
+                            animation: Appearance.animation.elementMoveSlow.numberAnimation.createObject(this)
                         }
 
                         ColumnLayout {
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.topMargin: 8
-                            spacing: 2
+                            anchors.topMargin: 5
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 4
+                            spacing: 0
 
                             MaterialSymbol {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: Icons.getWeatherIcon(modelData.code) || "cloud_off"
+                                text: Icons.getWeatherIcon(modelData.code, modelData.isDay) || "cloud_off"
                                 iconSize: Appearance.font.pixelSize.large
                                 color: isCurrentHour ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnSecondaryContainer
                             }
 
                             StyledText {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: temp + "°"
-                                font.pixelSize: Appearance.font.pixelSize.normal
+                                text: (Weather.useUSCS ? modelData.tempF : modelData.tempC) + "°"
+                                font.pixelSize: Appearance.font.pixelSize.small
                                 font.weight: Font.Bold
                                 color: isCurrentHour ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnSecondaryContainer
                             }
-                        }
 
-                        Rectangle {
-                            visible: isCurrentHour
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 6
-                            width: 20
-                            height: 20
-                            radius: 10
-                            color: Appearance.colors.colPrimary
+                            Item { Layout.fillHeight: true }
 
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: 8
-                                height: 8
-                                radius: 4
-                                color: Appearance.colors.colOnPrimary
+                            RowLayout {
+                                Layout.alignment: Qt.AlignHCenter
+                                spacing: 1
+                                visible: modelData.precipProb >= 5
+
+                                MaterialSymbol {
+                                    iconSize: Appearance.font.pixelSize.smallest - 2
+                                    text: "water_drop"
+                                    color: isCurrentHour ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnSecondaryContainer
+                                    opacity: 0.8
+                                }
+
+                                StyledText {
+                                    text: modelData.precipProb + "%"
+                                    font.pixelSize: Appearance.font.pixelSize.smallest - 1
+                                    color: isCurrentHour ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnSecondaryContainer
+                                    opacity: 0.8
+                                }
                             }
                         }
                     }
@@ -115,8 +133,8 @@ SectionCard {
 
     LoadingPlaceholder {
         Layout.preferredHeight: hourlyForecastCard.hourlyChartHeight
-        visible: root.forecastLoading || root.filteredHourlyData.length === 0
-        loading: root.forecastLoading
+        visible: Weather.forecastLoading || hourlyForecastCard.hours.length === 0
+        loading: Weather.forecastLoading
         loadingText: Translation.tr("Loading forecast...")
         emptyText: Translation.tr("No forecast data")
     }

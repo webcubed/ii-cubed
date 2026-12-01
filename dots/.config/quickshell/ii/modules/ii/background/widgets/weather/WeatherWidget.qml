@@ -113,7 +113,7 @@ AbstractBackgroundWidget {
 
                 WeatherIcon {
                     Layout.alignment: Qt.AlignRight
-                    text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                    text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                     iconSize: 18
                     padding: 6
                     implicitWidth: 34
@@ -182,7 +182,7 @@ AbstractBackgroundWidget {
 
                     WeatherIcon {
                         Layout.topMargin: 2
-                        text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                        text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                         iconSize: 24
                         padding: 12
                         implicitWidth: 56
@@ -330,7 +330,7 @@ AbstractBackgroundWidget {
 
                     WeatherIcon {
                         Layout.topMargin: -19
-                        text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                        text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                         iconSize: 18
                         padding: 6
                         implicitWidth: 42
@@ -490,7 +490,7 @@ AbstractBackgroundWidget {
                     WeatherIcon {
                         Layout.topMargin: -5
                         Layout.alignment: Qt.AlignVCenter
-                        text: Icons.getWeatherIcon(Weather.data.wCode) ?? "cloud"
+                        text: Icons.getWeatherIcon(Weather.data.wmo, Weather.data.isDay) || "cloud"
                         iconSize: 24
                         padding: 10
                         implicitWidth: 50

@@ -51,7 +51,38 @@ Singleton {
         }
     }
 
+    // Open-Meteo reports WMO weather codes (0-99), which map cleanly onto the
+    // whole family of condition icons. The legacy wttr.in codes (113+) stay in
+    // the map too, so extensions that still pass them keep working.
     readonly property var weatherIconMap: ({
+        "0": "clear_day",
+        "1": "clear_day",
+        "2": "partly_cloudy_day",
+        "3": "cloud",
+        "45": "foggy",
+        "48": "foggy",
+        "51": "rainy",
+        "53": "rainy",
+        "55": "rainy",
+        "56": "weather_hail",
+        "57": "weather_hail",
+        "61": "rainy",
+        "63": "rainy",
+        "65": "weather_hail",
+        "66": "weather_hail",
+        "67": "weather_hail",
+        "71": "cloudy_snowing",
+        "73": "snowing",
+        "75": "snowing_heavy",
+        "77": "cloudy_snowing",
+        "80": "rainy",
+        "81": "rainy",
+        "82": "weather_hail",
+        "85": "cloudy_snowing",
+        "86": "snowing_heavy",
+        "95": "thunderstorm",
+        "96": "thunderstorm",
+        "99": "thunderstorm",
         "113": "clear_day",
         "116": "partly_cloudy_day",
         "119": "cloud",
@@ -102,9 +133,19 @@ Singleton {
         "395": "snowing"
     })
 
-    
-    function getWeatherIcon(code) {
+    // Only the clear/partly conditions read differently at night; everything
+    // else (rain, snow, fog) is the same picture after dark.
+    readonly property var weatherIconMapNight: ({
+        "0": "clear_night",
+        "1": "clear_night",
+        "2": "partly_cloudy_night"
+    })
+
+    function getWeatherIcon(code, isDay) {
         const key = String(code)
+        if (isDay === false && weatherIconMapNight.hasOwnProperty(key)) {
+            return weatherIconMapNight[key]
+        }
         if (weatherIconMap.hasOwnProperty(key)) {
             return weatherIconMap[key]
         }
