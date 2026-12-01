@@ -37,6 +37,70 @@ Singleton {
         return null;
     }
 
+    // File search is deliberately bounded: fd only starts once typing settles,
+    // and depth/count caps keep a short query from allocating an object per
+    // file in $HOME. Paths starting with / or ~ use directory completion
+    // instead of a recursive fd run.
+    function fileQueryWithoutPrefix() {
+        const prefix = Config.options.search.prefix.fileSearch;
+        return root.query.startsWith(prefix) ? root.query.slice(prefix.length) : "";
+    }
+
+    function _isPathQuery(query) {
+        return query.startsWith("/") || query === "~" || query.startsWith("~/");
+    }
+
+    function _expandedPath(query) {
+        if (query === "~")
+            return Directories.home;
+        if (query.startsWith("~/"))
+            return Directories.home + query.slice(1);
+        return query;
+    }
+
+    function _setPathCompletion(query) {
+        const expanded = root._expandedPath(query);
+        let dir = expanded;
+        let partial = "";
+        if (query !== "~" && !expanded.endsWith("/")) {
+            const slash = expanded.lastIndexOf("/");
+            dir = slash <= 0 ? "/" : expanded.slice(0, slash);
+            partial = slash < 0 ? expanded : expanded.slice(slash + 1);
+        }
+        if (dir.length === 0)
+            dir = "/";
+        root.pathCompletionDir = dir;
+        root.pathCompletionPartial = partial;
+        root._updatePathResults();
+    }
+
+    function _updatePathResults() {
+        if (!root.pathCompletionActive || pathFolderModel.status !== FolderListModel.Ready) {
+            root.pathResults = [];
+            return;
+        }
+        const partial = root.pathCompletionPartial.toLowerCase();
+        const results = [];
+        for (let i = 0; i < pathFolderModel.count && results.length < root.pathCompletionLimit; i++) {
+            const name = pathFolderModel.get(i, "fileName");
+            if (!name || (partial.length > 0 && !name.toLowerCase().includes(partial)))
+                continue;
+            const filePath = pathFolderModel.get(i, "filePath");
+            if (!filePath)
+                continue;
+            results.push({
+                name: name,
+                path: FileUtils.trimFileProtocol(filePath.toString()),
+                isDir: pathFolderModel.get(i, "fileIsDir") === true
+            });
+        }
+        root.pathResults = results;
+    }
+
+    function revealInFileManager(path) {
+        Quickshell.execDetached(["dolphin", "--select", path]);
+    }
+
     // https://specifications.freedesktop.org/menu/latest/category-registry.html
     property list<string> mainRegisteredCategories: ["AudioVideo", "Development", "Education", "Game", "Graphics", "Network", "Office", "Science", "Settings", "System", "Utility"]
     property list<string> appCategories: DesktopEntries.applications.values.reduce((acc, entry) => {
@@ -303,8 +367,32 @@ Singleton {
     onQueryChanged: {
         let expr = root.query;
         if (expr.startsWith(Config.options.search.prefix.fileSearch)) {
-            expr = expr.slice(Config.options.search.prefix.fileSearch.length);
-            fileProc.searchFiles(expr);
+            const fileQuery = expr.slice(Config.options.search.prefix.fileSearch.length);
+            if (root._isPathQuery(fileQuery)) {
+                fileSearchDebounce.stop();
+                fileProc.running = false;
+                root.fileResults = [];
+                root._setPathCompletion(fileQuery);
+            } else {
+                root.pathResults = [];
+                root.pathCompletionDir = "";
+                root.pathCompletionPartial = "";
+                if (fileQuery.length >= 2) {
+                    root.pendingFileQuery = fileQuery;
+                    fileSearchDebounce.restart();
+                } else {
+                    fileSearchDebounce.stop();
+                    fileProc.running = false;
+                    root.fileResults = [];
+                }
+            }
+        } else {
+            fileSearchDebounce.stop();
+            fileProc.running = false;
+            root.fileResults = [];
+            root.pathResults = [];
+            root.pathCompletionDir = "";
+            root.pathCompletionPartial = "";
         }
 
         const dictionaryQuery = root._wordPrefixQuery(Config.options.search.prefix.dictionary);
@@ -344,24 +432,62 @@ Singleton {
         }
     }
 
+    readonly property int fileSearchDebounceMs: 180
+    readonly property int fileSearchMaxDepth: 4
+    readonly property int fileSearchMaxResults: 30
+    readonly property int pathCompletionLimit: 20
+
+    property string pendingFileQuery: ""
     property var fileResults: []
+    property var pathResults: []
+    property string pathCompletionDir: ""
+    property string pathCompletionPartial: ""
+    readonly property bool pathCompletionActive: root.query.startsWith(Config.options.search.prefix.fileSearch)
+        && root._isPathQuery(root.fileQueryWithoutPrefix())
+
     Process {
-        id: fileProc 
+        id: fileProc
         function searchFiles(expr) {
-            if (expr.length < 2) return
+            if (expr.length < 2) {
+                root.fileResults = [];
+                return;
+            }
             fileProc.running = false;
-            fileProc.command = ["fd", expr, Config.options.search.fileSearchDirectory]; 
+            fileProc.command = [
+                "fd",
+                "--max-depth", String(root.fileSearchMaxDepth),
+                "--max-results", String(root.fileSearchMaxResults),
+                "--color", "never",
+                expr,
+                Config.options.search.fileSearchDirectory
+            ];
             fileProc.running = true;
         }
         stdout: StdioCollector {
             onStreamFinished: {
-                const rawResult = this.text
-                const result = rawResult.split('\n')
-                result.pop() // deleting the last empty line
-                root.fileResults = result
+                root.fileResults = this.text
+                    .split("\n")
+                    .filter(line => line.length > 0)
+                    .slice(0, root.fileSearchMaxResults);
             }
         }
+    }
 
+    Timer {
+        id: fileSearchDebounce
+        interval: root.fileSearchDebounceMs
+        onTriggered: fileProc.searchFiles(root.pendingFileQuery)
+    }
+
+    FolderListModel {
+        id: pathFolderModel
+        folder: "file://" + (root.pathCompletionDir.length > 0 ? root.pathCompletionDir : Directories.home)
+        showDirs: true
+        showFiles: true
+        showHidden: root.pathCompletionPartial.startsWith(".")
+        sortField: FolderListModel.Name
+        onCountChanged: root._updatePathResults()
+        onStatusChanged: root._updatePathResults()
     }
 
     property list<var> results: {
@@ -474,18 +600,37 @@ Singleton {
                 Quickshell.clipboardText = root.mathResult;
             }
         });
-        const fileResultsObject = root.fileResults.map(entry => {
-            return resultComp.createObject(null, {
+        const revealAction = path => resultComp.createObject(null, {
+            name: Translation.tr("Reveal in file manager"),
+            iconName: "folder_open",
+            iconType: LauncherSearchResult.IconType.Material,
+            execute: () => root.revealInFileManager(path)
+        });
+        const fileResultsObject = root.pathCompletionActive
+            ? root.pathResults.map(entry => resultComp.createObject(null, {
+                type: entry.isDir ? Translation.tr("Folder") : Translation.tr("File"),
+                name: entry.name,
+                comment: entry.path,
+                verb: entry.isDir ? Translation.tr("Browse") : Translation.tr("Open"),
+                iconName: entry.isDir ? "folder" : "file_open",
+                iconType: LauncherSearchResult.IconType.Material,
+                execute: () => {
+                    if (entry.isDir)
+                        root.query = Config.options.search.prefix.fileSearch + entry.path + "/";
+                    else
+                        Quickshell.execDetached(["xdg-open", entry.path]);
+                },
+                actions: [revealAction(entry.path)]
+            }))
+            : root.fileResults.map(entry => resultComp.createObject(null, {
                 type: Translation.tr("File"),
                 name: entry,
                 verb: Translation.tr("Open"),
-                iconName: 'file_open',
+                iconName: "file_open",
                 iconType: LauncherSearchResult.IconType.Material,
-                execute: () => {
-                    Quickshell.execDetached(["xdg-open", entry]);
-                }
-            });
-        })
+                execute: () => Quickshell.execDetached(["xdg-open", entry]),
+                actions: [revealAction(entry)]
+            }))
         const appResultObjects = AppSearch.fuzzyQuery(StringUtils.cleanPrefix(root.query, Config.options.search.prefix.app)).map(entry => {
             return resultComp.createObject(null, {
                 type: Translation.tr("App"),
