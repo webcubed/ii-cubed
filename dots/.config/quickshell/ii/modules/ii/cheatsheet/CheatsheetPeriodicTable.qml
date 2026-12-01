@@ -17,6 +17,10 @@ import QtQuick.Layouts
  * query, Escape clears it (a second Escape closes the cheat sheet) and Enter
  * jumps to the best match. Clicking a tile works too.
  *
+ * Typing a formula instead — "H2O", "Ca(OH)2", "h2o2" — answers as a compound:
+ * the card under the table swaps to its molar mass and the mass each element
+ * contributes, and the table lights up the elements the formula is made of.
+ *
  * Layers: c = category, e = electronegativity, r = atomic radius, i = first
  * ionization energy, b = block, p = phase at STP. A numeric layer recolours
  * the table as a heat map and puts the value on every tile, so the trends are
@@ -39,6 +43,9 @@ Item {
 
     /// Set by Cheatsheet.qml when this page is instantiated.
     property int tabIndex: -1
+    /// Injected by Cheatsheet.qml: true only after Enter locks this tab in.
+    /// Window-wide shortcuts stay off while the tab bar owns the arrows.
+    property bool pageMode: false
     readonly property bool isCurrentPage: root.tabIndex >= 0 && root.tabIndex === Persistent.states.cheatsheet.tabIndex
 
     /// The search text. The bar above the table mirrors it, so what has been
@@ -146,14 +153,62 @@ Item {
         return list;
     }
 
-    /// Numbers of the elements the query matches, or null when the query is empty.
+    /// The element the query spells out exactly, if any: a lone "co" is
+    /// cobalt, not carbon monoxide.
+    readonly property var exactElement: {
+        const query = root.query.trim().toLowerCase();
+        if (query.length === 0)
+            return null;
+        return root.flatElements.find(element => String(element.symbol).toLowerCase() === query
+            || String(element.name).toLowerCase() === query) ?? null;
+    }
+
+    /// The query read as a chemical formula, or null when it is not one.
+    readonly property var compoundFormula: root.query.trim().length === 0
+        ? null
+        : PTable.parseFormula(root.query)
+
+    /// A subscript or a bracket makes it a formula, and so do capitals
+    /// ("NaCl"). All-lower-case text has no such tell, so it has to look like a
+    /// formula before it is read as one — see looksLikeFormula().
+    readonly property bool showCompound: {
+        const parsed = root.compoundFormula;
+        if (!parsed)
+            return false;
+        if (parsed.hasCount || parsed.hasGroup)
+            return true;
+        if (root.exactElement !== null)
+            return false;
+        return parsed.hasCapital || root.looksLikeFormula(parsed);
+    }
+
+    /// Lower-case typing has to be judged on chemistry: a formula with no
+    /// subscripts is a cation (a metal, or hydrogen) followed by nonmetals, and
+    /// only a few elements long. "nacl" and "hcl" pass; "water" (W-At-Er) and
+    /// "iron" do not, because a lanthanide cannot follow the tungsten.
+    function looksLikeFormula(parsed) {
+        if (parsed.elementCount < 2 || parsed.elementCount > 4)
+            return false;
+        const first = parsed.atoms[0];
+        if (first.symbol !== "H" && first.type !== "metal")
+            return false;
+        return parsed.atoms.slice(1).every(atom => atom.type === "nonmetal" || atom.type === "noblegas");
+    }
+
+    /// Numbers of the elements the query matches, or null when nothing is
+    /// being searched. A formula lights up exactly the elements it contains.
     readonly property var matchingNumbers: {
         if (root.query.length === 0)
             return null;
         const numbers = {};
-        for (const element of root.flatElements) {
-            if (root.score(element) > 0)
-                numbers[element.number] = true;
+        if (root.showCompound) {
+            for (const atom of root.compoundFormula.atoms)
+                numbers[atom.number] = true;
+        } else {
+            for (const element of root.flatElements) {
+                if (root.score(element) > 0)
+                    numbers[element.number] = true;
+            }
         }
         return numbers;
     }
@@ -402,6 +457,30 @@ Item {
         return element ? PTable.superscript(element.full) : "";
     }
 
+    function compoundSummary() {
+        const parsed = root.compoundFormula;
+        if (!parsed)
+            return "";
+        return Translation.tr("%1 atoms · %2 elements").arg(parsed.atomCount).arg(parsed.elementCount);
+    }
+
+    function compoundMassLabel() {
+        return root.compoundFormula ? root.compoundFormula.mass.toFixed(2) : "—";
+    }
+
+    /// How much of the molar mass one element accounts for.
+    function massShare(atom) {
+        const parsed = root.compoundFormula;
+        if (!parsed || parsed.mass <= 0)
+            return "—";
+        return (atom.total / parsed.mass * 100).toFixed(2) + "%";
+    }
+
+    function atomColor(atom) {
+        const element = root.flatElements.find(item => item.number === atom.number);
+        return element ? root.categoryColor(element.type) : Appearance.colors.colSubtext;
+    }
+
     /**
      * Walk the grid one step in a direction. Same row/column wins, so up and
      * down stay in their group and left and right stay in their period.
@@ -545,6 +624,7 @@ Item {
     }
 
     Keys.onPressed: (event) => {
+        if (!root.pageMode) return;
         if (root.handleKey(event))
             event.accepted = true;
     }
@@ -553,22 +633,22 @@ Item {
     // even when a tab button (not this page) owns keyboard focus.
     Shortcut {
         sequence: "Up"
-        enabled: root.isCurrentPage
+        enabled: root.isCurrentPage && root.pageMode
         onActivated: root.moveSelection("up")
     }
     Shortcut {
         sequence: "Down"
-        enabled: root.isCurrentPage
+        enabled: root.isCurrentPage && root.pageMode
         onActivated: root.moveSelection("down")
     }
     Shortcut {
         sequence: "Left"
-        enabled: root.isCurrentPage
+        enabled: root.isCurrentPage && root.pageMode
         onActivated: root.moveSelection("left")
     }
     Shortcut {
         sequence: "Right"
-        enabled: root.isCurrentPage
+        enabled: root.isCurrentPage && root.pageMode
         onActivated: root.moveSelection("right")
     }
 
@@ -578,7 +658,7 @@ Item {
     // table's own Escape handling only sees Escape when the bar is not focused.
     Shortcut {
         sequence: "Escape"
-        enabled: root.isCurrentPage && searchField.activeFocus
+        enabled: root.isCurrentPage && root.pageMode && searchField.activeFocus
         onActivated: {
             if (searchField.text.length > 0) {
                 root.query = "";
@@ -616,7 +696,7 @@ Item {
                     Layout.preferredWidth: 330
                     implicitHeight: 34
                     clip: true
-                    placeholderText: Translation.tr("Hit \"/\" to search — name, symbol or number")
+                    placeholderText: Translation.tr("Hit \"/\" to search — name, symbol, number or formula")
                     colBackground: Appearance.colors.colSecondaryContainer
 
                     // Text goes both ways: typing here updates the page, and
@@ -643,7 +723,9 @@ Item {
                     visible: root.query.length > 0
                     color: Appearance.colors.colSubtext
                     font.pixelSize: Appearance.font.pixelSize.smaller
-                    text: `${root.matchCount} ${root.matchCount === 1 ? Translation.tr("match") : Translation.tr("matches")}`
+                    text: root.showCompound
+                        ? `${root.compoundMassLabel()} g/mol`
+                        : `${root.matchCount} ${root.matchCount === 1 ? Translation.tr("match") : Translation.tr("matches")}`
                 }
 
                 Item { Layout.fillWidth: true }
@@ -788,7 +870,7 @@ Item {
                 id: detailCard
                 Layout.preferredWidth: root.tableWidth
                 implicitWidth: root.tableWidth
-                implicitHeight: detailRow.implicitHeight + 22
+                implicitHeight: (root.showCompound ? compoundRow.implicitHeight : detailRow.implicitHeight) + 22
                 radius: Appearance.rounding.small
                 color: ColorUtils.transparentize(Appearance.colors.colLayer1, 0.4)
                 border.width: 1
@@ -796,6 +878,7 @@ Item {
 
                 RowLayout {
                     id: detailRow
+                    visible: !root.showCompound
                     anchors.fill: parent
                     anchors.margins: 11
                     spacing: 14
@@ -1009,6 +1092,130 @@ Item {
                             font.pixelSize: Appearance.font.pixelSize.smallest
                             color: Appearance.colors.colSubtext
                             text: root.fullConfigurationLabel(root.selected)
+                        }
+                    }
+                }
+                // Compound card: what a formula answers. It replaces the element
+                // card instead of stacking under it, so the table keeps its height.
+                RowLayout {
+                    id: compoundRow
+                    visible: root.showCompound
+                    anchors.fill: parent
+                    anchors.margins: 11
+                    spacing: 14
+
+                    ColumnLayout {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.minimumWidth: 96
+                        spacing: 2
+
+                        StyledText {
+                            font.family: Appearance.font.family.monospace
+                            font.pixelSize: Appearance.font.pixelSize.larger
+                            font.weight: Font.DemiBold
+                            color: Appearance.colors.colOnLayer0
+                            text: root.compoundFormula ? root.compoundFormula.label : ""
+                        }
+
+                        StyledText {
+                            font.pixelSize: Appearance.font.pixelSize.smallest
+                            color: Appearance.colors.colSubtext
+                            text: root.compoundSummary()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillHeight: true
+                        Layout.topMargin: 3
+                        Layout.bottomMargin: 3
+                        implicitWidth: 1
+                        color: Appearance.colors.colLayer0Border
+                    }
+
+                    ColumnLayout {
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 2
+
+                        StyledText {
+                            font.pixelSize: Appearance.font.pixelSize.smallest
+                            color: Appearance.colors.colSubtext
+                            text: Translation.tr("Molar mass")
+                        }
+
+                        RowLayout {
+                            spacing: 4
+
+                            StyledText {
+                                font.family: Appearance.font.family.monospace
+                                font.pixelSize: Appearance.font.pixelSize.larger
+                                color: Appearance.colors.colOnLayer0
+                                text: root.compoundMassLabel()
+                            }
+
+                            StyledText {
+                                Layout.alignment: Qt.AlignBottom
+                                Layout.bottomMargin: 3
+                                font.pixelSize: Appearance.font.pixelSize.smallest
+                                color: Appearance.colors.colSubtext
+                                text: "g/mol"
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillHeight: true
+                        Layout.topMargin: 3
+                        Layout.bottomMargin: 3
+                        implicitWidth: 1
+                        color: Appearance.colors.colLayer0Border
+                    }
+
+                    // What the grams are made of: symbol, how many, their mass
+                    // and the percentage of the formula's mass they account for.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 3
+
+                        Repeater {
+                            model: root.compoundFormula ? root.compoundFormula.atoms : []
+
+                            delegate: RowLayout {
+                                required property var modelData
+                                spacing: 8
+
+                                StyledText {
+                                    Layout.preferredWidth: 30
+                                    font.family: Appearance.font.family.monospace
+                                    font.pixelSize: Appearance.font.pixelSize.small
+                                    color: root.atomColor(modelData)
+                                    text: modelData.symbol
+                                }
+
+                                StyledText {
+                                    Layout.preferredWidth: 30
+                                    font.family: Appearance.font.family.monospace
+                                    font.pixelSize: Appearance.font.pixelSize.small
+                                    color: Appearance.colors.colSubtext
+                                    text: "×" + modelData.count
+                                }
+
+                                StyledText {
+                                    Layout.preferredWidth: 104
+                                    font.family: Appearance.font.family.monospace
+                                    font.pixelSize: Appearance.font.pixelSize.small
+                                    color: Appearance.colors.colOnLayer0
+                                    text: modelData.total.toFixed(2) + " g/mol"
+                                }
+
+                                StyledText {
+                                    Layout.preferredWidth: 56
+                                    font.family: Appearance.font.family.monospace
+                                    font.pixelSize: Appearance.font.pixelSize.small
+                                    color: Appearance.colors.colSubtext
+                                    text: root.massShare(modelData)
+                                }
+                            }
                         }
                     }
                 }

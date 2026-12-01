@@ -347,3 +347,221 @@ function oxidationLabel(value) {
         return "0";
     return value > 0 ? "+" + value : "−" + Math.abs(value);
 }
+
+// ---------------------------------------------------------------------------
+// Chemical formulas
+//
+// `atomicMass` is the standard atomic weight, which is what a molar mass has
+// to add up; the grid's `weight` above is rounded to two decimals for the tile
+// label and loses a gram's worth of precision on a big molecule. Elements
+// without a stable isotope use the mass number of their longest-lived one, as
+// a printed periodic table does.
+// ---------------------------------------------------------------------------
+const atomicMass = {
+    1: 1.008, 2: 4.0026, 3: 6.94, 4: 9.0122, 5: 10.81, 6: 12.011, 7: 14.007,
+    8: 15.999, 9: 18.998, 10: 20.180, 11: 22.990, 12: 24.305, 13: 26.982,
+    14: 28.085, 15: 30.974, 16: 32.06, 17: 35.45, 18: 39.948, 19: 39.098,
+    20: 40.078, 21: 44.956, 22: 47.867, 23: 50.942, 24: 51.996, 25: 54.938,
+    26: 55.845, 27: 58.933, 28: 58.693, 29: 63.546, 30: 65.38, 31: 69.723,
+    32: 72.630, 33: 74.922, 34: 78.971, 35: 79.904, 36: 83.798, 37: 85.468,
+    38: 87.62, 39: 88.906, 40: 91.224, 41: 92.906, 42: 95.95, 43: 98,
+    44: 101.07, 45: 102.91, 46: 106.42, 47: 107.87, 48: 112.41, 49: 114.82,
+    50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90, 54: 131.29, 55: 132.91,
+    56: 137.33, 57: 138.91, 58: 140.12, 59: 140.91, 60: 144.24, 61: 145,
+    62: 150.36, 63: 151.96, 64: 157.25, 65: 158.93, 66: 162.50, 67: 164.93,
+    68: 167.26, 69: 168.93, 70: 173.05, 71: 174.97, 72: 178.49, 73: 180.95,
+    74: 183.84, 75: 186.21, 76: 190.23, 77: 192.22, 78: 195.08, 79: 196.97,
+    80: 200.59, 81: 204.38, 82: 207.2, 83: 208.98, 84: 209, 85: 210, 86: 222,
+    87: 223, 88: 226, 89: 227, 90: 232.04, 91: 231.04, 92: 238.03, 93: 237,
+    94: 244, 95: 243, 96: 247, 97: 247, 98: 251, 99: 252, 100: 257, 101: 258,
+    102: 259, 103: 262, 104: 267, 105: 268, 106: 269, 107: 270, 108: 269,
+    109: 278, 110: 281, 111: 282, 112: 285, 113: 286, 114: 289, 115: 290,
+    116: 293, 117: 294, 118: 294
+};
+
+const SUBSCRIPT_DIGITS = ["₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"];
+
+/// 12 -> "₁₂", so a parsed formula reads back the way it was typed.
+function subscript(value) {
+    return String(value).split("").map(digit => SUBSCRIPT_DIGITS[Number(digit)] ?? digit).join("");
+}
+
+/// Look a symbol up on the grid (the lanthanides and actinides live in `series`).
+function elementBySymbol(symbol) {
+    const wanted = String(symbol || "").toLowerCase();
+    if (wanted.length === 0)
+        return null;
+    for (const grid of [elements, series]) {
+        for (const row of grid) {
+            for (const cell of row) {
+                if (cell.type !== "empty" && cell.symbol.toLowerCase() === wanted)
+                    return cell;
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Read a formula the way it is written on paper: element symbols with counts
+ * and nested brackets — "H2O", "Ca(OH)2", "K4[Fe(CN)6]" — in any mix of case
+ * ("h2o2", "NaCl"). Returns null the moment the text stops being a whole
+ * formula, so a half-typed query never shows a made-up mass.
+ *
+ * `hasCount`, `hasGroup` and `hasCapital` let the page tell a deliberate
+ * formula from a word that happens to spell element symbols: "water" reads as
+ * W-At-Er, but it is typed entirely in lower case, so the page keeps searching
+ * names instead.
+ */
+function parseFormula(text) {
+    const source = String(text || "").replace(/\s+/g, "");
+    if (source.length === 0 || (source[0] >= "0" && source[0] <= "9"))
+        return null;
+
+    const longest = readFormula(source, false);
+    const shortest = readFormula(source, true);
+    // "co2" is the one real ambiguity of case-blind typing: Co₂, or C + O₂.
+    // A single symbol repeated loses to a reading that finds several elements —
+    // nobody types a molecule of cobalt — while "co2o3" stays Co₂O₃ because
+    // that reading already has more than one element.
+    const repeated = longest && Object.keys(longest.counts).length === 1
+        && longest.counts[Object.keys(longest.counts)[0]] > 1;
+    const chosen = !longest ? shortest
+        : (!shortest ? longest : (repeated && Object.keys(shortest.counts).length > 1 ? shortest : longest));
+    if (!chosen)
+        return null;
+
+    const atoms = [];
+    let mass = 0;
+    let atomCount = 0;
+    for (const symbol in chosen.counts) {
+        const element = elementBySymbol(symbol);
+        const count = chosen.counts[symbol];
+        const atomMass = atomicMass[element.number] ?? element.weight;
+        const total = atomMass * count;
+        mass += total;
+        atomCount += count;
+        atoms.push({
+            "number": element.number,
+            "symbol": element.symbol,
+            "type": element.type,
+            "count": count,
+            "mass": atomMass,
+            "total": total
+        });
+    }
+
+    return {
+        "label": formulaLabel(source, chosen === shortest),
+        "atoms": atoms,
+        "mass": mass,
+        "atomCount": atomCount,
+        "elementCount": atoms.length,
+        "hasCount": chosen.hasCount,
+        "hasGroup": chosen.hasGroup,
+        "hasCapital": /[A-Z]/.test(source)
+    };
+}
+
+/// Re-capitalise and subscript the text that was typed, keeping its brackets:
+/// "ca(oh)2" reads back as "Ca(OH)₂".
+function formulaLabel(source, shortSymbols) {
+    let label = "";
+    let index = 0;
+    while (index < source.length) {
+        const character = source[index];
+        if (character >= "0" && character <= "9") {
+            const start = index;
+            while (index < source.length && source[index] >= "0" && source[index] <= "9")
+                index += 1;
+            label += subscript(source.slice(start, index));
+            continue;
+        }
+        if (/[A-Za-z]/.test(character)) {
+            let symbol = character.toUpperCase();
+            const next = source[index + 1];
+            if (!shortSymbols && next && next >= "a" && next <= "z" && elementBySymbol(symbol + next)) {
+                symbol += next;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            label += symbol;
+            continue;
+        }
+        label += character;
+        index += 1;
+    }
+    return label;
+}
+
+/// One pass over the text, matching the longest symbol it can (or the shortest
+/// when `shortSymbols` is set, which is what resolves "co2" as C + O₂).
+function readFormula(source, shortSymbols) {
+    const groups = [{ counts: {}, open: "" }];
+    let index = 0;
+    let hasCount = false;
+    let hasGroup = false;
+
+    const readCount = () => {
+        const start = index;
+        while (index < source.length && source[index] >= "0" && source[index] <= "9")
+            index += 1;
+        if (start === index)
+            return 1;
+        hasCount = true;
+        const value = parseInt(source.slice(start, index), 10);
+        return value > 0 ? value : -1;
+    };
+
+    while (index < source.length) {
+        const character = source[index];
+        if (character === "(" || character === "[") {
+            hasGroup = true;
+            groups.push({ counts: {}, open: character });
+            index += 1;
+            continue;
+        }
+        if (character === ")" || character === "]") {
+            // The bracket has to close the one that opened it, and there has
+            // to be one to close at all.
+            if (groups.length === 1 || (groups[groups.length - 1].open === "(") !== (character === ")"))
+                return null;
+            const group = groups.pop();
+            index += 1;
+            const multiplier = readCount();
+            if (multiplier < 0)
+                return null;
+            const parent = groups[groups.length - 1].counts;
+            for (const symbol in group.counts)
+                parent[symbol] = (parent[symbol] || 0) + group.counts[symbol] * multiplier;
+            continue;
+        }
+        let symbol = character.toUpperCase();
+        if (symbol < "A" || symbol > "Z")
+            return null;
+        // A lower-case letter belongs to the symbol only when the pair is one
+        // ("Co", not "C" + "o"), so "hcl" still reads as H + Cl.
+        let length = 1;
+        const next = source[index + 1];
+        if (!shortSymbols && next && next >= "a" && next <= "z" && elementBySymbol(symbol + next)) {
+            symbol += next;
+            length = 2;
+        }
+        if (!elementBySymbol(symbol))
+            return null;
+        index += length;
+        const count = readCount();
+        if (count < 0)
+            return null;
+        const counts = groups[groups.length - 1].counts;
+        counts[symbol] = (counts[symbol] || 0) + count;
+    }
+
+    if (groups.length !== 1) // a bracket was left open
+        return null;
+    if (Object.keys(groups[0].counts).length === 0)
+        return null;
+
+    return { "counts": groups[0].counts, "hasCount": hasCount, "hasGroup": hasGroup };
+}
