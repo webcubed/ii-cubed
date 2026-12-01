@@ -1,0 +1,77 @@
+[
+  {
+    "command": "qs -c ii ipc show",
+    "description": "List every IPC command the shell exposes — the kind of thing this page is for: keep a one-liner, copy it, paste it in a terminal.",
+    "tags": ["shell"]
+  },
+  {
+    "command": "qs -c ii ipc call cheatsheet toggle",
+    "description": "Open or close this cheatsheet from a terminal, a keybind or a script.",
+    "tags": ["shell"]
+  },
+  {
+    "command": "qs -c ii ipc call sidebarRight toggle",
+    "description": "Show or hide the right sidebar.",
+    "tags": ["shell"]
+  },
+  {
+    "command": "qs -c ii ipc call search clipboardToggle",
+    "description": "Open the clipboard history picker.",
+    "tags": ["shell"]
+  },
+  {
+    "command": "qs -c ii ipc call region screenshot",
+    "description": "Screenshot with the shell's own region tool.",
+    "tags": ["shell", "screenshot"]
+  },
+  {
+    "command": "pkill -x qs; sleep 1; nohup setsid qs -c ii >/tmp/iie/qs.log 2>&1 &",
+    "description": "Restart the shell after editing QML — it does not hot reload.",
+    "tags": ["shell"]
+  },
+  {
+    "command": "hyprctl reload",
+    "description": "Reload the Hyprland config after editing it.",
+    "tags": ["hyprland"]
+  },
+  {
+    "command": "hyprctl activewindow",
+    "description": "Class and title of the focused window, needed for window rules.",
+    "tags": ["hyprland"]
+  },
+  {
+    "command": "grim -g \"$(slurp)\" - | wl-copy",
+    "description": "Grab a screen region straight to the clipboard.",
+    "tags": ["screenshot"]
+  },
+  {
+    "command": "yay -Syu",
+    "description": "Update every package, AUR included.",
+    "tags": ["system"]
+  },
+  {
+    "command": "pacman -Qdtq | sudo pacman -Rns -",
+    "description": "Remove orphaned packages.",
+    "tags": ["system"]
+  },
+  {
+    "command": "journalctl -b -p err --no-pager | tail -30",
+    "description": "This boot's errors, newest last.",
+    "tags": ["system"]
+  },
+  {
+    "command": "docker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'",
+    "description": "Running containers with their ports.",
+    "tags": ["docker"]
+  },
+  {
+    "command": "du -sh * .[!.]* 2>/dev/null | sort -h",
+    "description": "Sizes of everything in the current folder, smallest first.",
+    "tags": ["files"]
+  },
+  {
+    "command": "git log --oneline --graph -15",
+    "description": "Recent commits as a graph.",
+    "tags": ["git"]
+  }
+]

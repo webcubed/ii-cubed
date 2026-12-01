@@ -19,6 +19,34 @@ Singleton {
     property int modelVersion: 0
 
     readonly property string filePath: Directories.commandsPath
+    readonly property string defaultsPath: Directories.defaultCommandsPath
+
+    // Rows come from three places (the user's file, an import, the starter set),
+    // all in the same JSON shape, so they all go through one mapping.
+    function toModelBatch(items) {
+        return items.map(item => {
+            const tagList = (item.tags || []).map(t => ({ modelData: t }));
+            return {
+                id: item.id || (Date.now().toString(36) + Math.random().toString(36).substr(2, 5)),
+                command: item.command || "",
+                description: item.description || "",
+                tags: tagList
+            };
+        });
+    }
+
+    // This page is a personal shelf of one-liners to copy into a terminal, and
+    // an empty shelf explains nothing. Ship a starter set and use it whenever
+    // the user's own list is empty (fresh install, or every command deleted).
+    property bool seedingDefaults: false
+
+    function seedDefaults() {
+        if (root.seedingDefaults)
+            return;
+        root.seedingDefaults = true;
+        defaultsView.path = Qt.resolvedUrl(root.defaultsPath);
+        defaultsView.reload();
+    }
 
     function save() {
         const arr = [];
@@ -132,17 +160,7 @@ Singleton {
                     importFinished(false, "Invalid format: Expected an array of commands.");
                     return;
                 }
-                const batch = data.map(item => {
-                    const id = Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
-                    const tagList = (item.tags || []).map(t => ({ modelData: t }));
-                    return {
-                        id: id,
-                        command: item.command || "",
-                        description: item.description || "",
-                        tags: tagList
-                    };
-                });
-                commandsModel.append(batch);
+                commandsModel.append(root.toModelBatch(data));
                 root.importing = false;
                 modelVersion++;
                 save();
@@ -157,25 +175,47 @@ Singleton {
         }
     }
 
+    // Starter set, read only when the user's list turns out to be empty. The
+    // path stays empty until then so nothing is loaded (or written) at startup.
+    FileView {
+        id: defaultsView
+        path: ""
+        onLoaded: {
+            if (!root.seedingDefaults)
+                return;
+            root.seedingDefaults = false;
+            let data;
+            try {
+                data = JSON.parse(defaultsView.text());
+            } catch (e) {
+                console.log("[CommandsService] Could not parse default commands: " + e);
+                return;
+            }
+            if (!Array.isArray(data) || data.length === 0)
+                return;
+            commandsModel.append(root.toModelBatch(data));
+            modelVersion++;
+            save();
+        }
+        onLoadFailed: (error) => {
+            root.seedingDefaults = false;
+            console.log("[CommandsService] Could not read default commands: " + error);
+        }
+    }
+
     FileView {
         id: fileView
         path: Qt.resolvedUrl(root.filePath)
         onLoaded: {
             try {
                 const data = JSON.parse(fileView.text());
-                const batch = data.map(item => {
-                    const tagList = (item.tags || []).map(t => ({ modelData: t }));
-                    return {
-                        id: item.id || Date.now().toString(36),
-                        command: item.command || "",
-                        description: item.description || "",
-                        tags: tagList
-                    };
-                });
+                const batch = root.toModelBatch(data);
                 commandsModel.clear();
                 commandsModel.append(batch);
                 modelVersion++;
                 updateTagCounts();
+                if (batch.length === 0)
+                    root.seedDefaults();
             } catch (e) {
                 console.log("[CommandsService] Error loading: " + e);
             }
@@ -184,6 +224,7 @@ Singleton {
             if (error == FileViewError.FileNotFound) {
                 console.log("[CommandsService] File not found, creating new file.");
                 fileView.setText("[]");
+                root.seedDefaults();
             } else {
                 console.log("[CommandsService] Load error: " + error);
             }

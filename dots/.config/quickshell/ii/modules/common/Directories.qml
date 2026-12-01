@@ -64,6 +64,8 @@ Singleton {
     property string wallpaperSwitchScriptPath: FileUtils.trimFileProtocol(`${Directories.scriptPath}/colors/switchwall.sh`)
     property string defaultAiPrompts: Quickshell.shellPath("defaults/ai/prompts")
     property string defaultThemes: Quickshell.shellPath("defaults/themes")
+    // Starter commands, used only when the user has none of their own
+    property string defaultCommandsPath: Quickshell.shellPath("defaults/commands.json")
     property string userPresetsPath: FileUtils.trimFileProtocol(`${Directories.shellConfig}/presets`)
     property string presetsScriptPath: FileUtils.trimFileProtocol(`${Directories.scriptPath}/presets/presets.sh`)
     property string customThemes: `${Directories.shellConfig}/themes`
