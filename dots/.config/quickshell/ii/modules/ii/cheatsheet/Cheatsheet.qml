@@ -87,6 +87,11 @@ Scope { // Scope
     }
 
     Component {
+        id: cheatsheetWeatherComponent
+        CheatsheetWeather {}
+    }
+
+    Component {
         id: cheatsheetPeriodicTableComponent
         CheatsheetPeriodicTable {}
     }
@@ -94,6 +99,7 @@ Scope { // Scope
     readonly property var builtInTabs: [
         { key: "commands", icon: "terminal", name: Translation.tr("Commands"), component: cheatsheetCommandsComponent },
         { key: "timetable", icon: "calendar_month", name: Translation.tr("Timetable"), component: cheatsheetTimetableComponent },
+        { key: "weather", icon: "partly_cloudy_day", name: Translation.tr("Weather"), component: cheatsheetWeatherComponent },
         { key: "periodicTable", icon: "science", name: Translation.tr("Periodic table"), component: cheatsheetPeriodicTableComponent },
         // Built in, so the ii-eve-cheatsheet-keybinds extension is deduped by
         // identifier and stops overriding it with an unpatched copy.
@@ -167,6 +173,10 @@ Scope { // Scope
             // Map with None first, then upgrade to OnDemand after the panel is visible,
             // and only on tabs that actually need text input (Commands).
             property bool _focusReady: false
+            // Two keyboard states. In tab navigation the tab bar is ringed and
+            // ←/→ switch tabs; Enter locks the current tab in, handing the
+            // keyboard to the page; Escape comes back here.
+            property bool pageMode: false
             WlrLayershell.keyboardFocus: {
                 if (!_focusReady) return WlrKeyboardFocus.None;
                 return WlrKeyboardFocus.OnDemand;
@@ -177,12 +187,25 @@ Scope { // Scope
                 repeat: false
                 onTriggered: {
                     cheatsheetRoot._focusReady = true;
-                    cheatsheetRoot.focusCurrentTab();
+                    cheatsheetRoot.enterTabNavigation();
                 }
             }
             function focusCurrentTab() {
                 const loader = swipeView.itemAt(swipeView.currentIndex);
                 if (loader && loader.item) loader.item.forceActiveFocus();
+            }
+            function focusTabBar() {
+                cheatsheetBackground.forceActiveFocus();
+            }
+            /** Back to tab navigation, with the tab bar highlighted. */
+            function enterTabNavigation() {
+                pageMode = false;
+                focusTabBar();
+            }
+            /** Lock the current tab in: the page takes the keyboard. */
+            function enterPage() {
+                pageMode = true;
+                focusCurrentTab();
             }
             onVisibleChanged: {
                 if (visible) {
@@ -191,6 +214,7 @@ Scope { // Scope
                 } else {
                     GlobalFocusGrab.removeDismissable(cheatsheetRoot);
                     _focusReady = false;
+                    pageMode = false;
                 }
             }
             color: "transparent"
@@ -229,22 +253,29 @@ Scope { // Scope
                 width: implicitWidth
 
                 Keys.onPressed: event => {
-                    // The current page gets first refusal. Pages like the
-                    // periodic table walk their own grid with the arrows and
-                    // search on typed text; a tab button usually owns the
-                    // active focus, so their own Keys handler never fires and
-                    // the event lands here instead.
                     const pageLoader = swipeView.itemAt(swipeView.currentIndex);
                     const page = pageLoader && pageLoader.item ? pageLoader.item : null;
-                    if (page && typeof page.handleKey === "function" && page.handleKey(event)) {
+                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
+                    const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+
+                    // Only a locked-in page owns the keyboard. While the tab
+                    // bar is ringed, ← and → must keep switching tabs even if
+                    // the periodic table is the current page.
+                    if (cheatsheetRoot.pageMode && page && typeof page.handleKey === "function"
+                            && page.handleKey(event)) {
                         event.accepted = true;
                         return;
                     }
 
-                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
-                    const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
                     if (event.key === Qt.Key_Escape) {
-                        cheatsheetRoot.hide();
+                        if (cheatsheetRoot.pageMode)
+                            cheatsheetRoot.enterTabNavigation();
+                        else
+                            cheatsheetRoot.hide();
+                        event.accepted = true;
+                    } else if (!cheatsheetRoot.pageMode
+                            && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                        cheatsheetRoot.enterPage();
                         event.accepted = true;
                     } else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) {
                         // Ctrl+Shift+Tab arrives as Key_Backtab, and it carries
@@ -261,10 +292,10 @@ Scope { // Scope
                     } else if (event.key === Qt.Key_PageUp) {
                         tabBar.decrementCurrentIndex();
                         event.accepted = true;
-                    } else if (event.key === Qt.Key_Left) {
+                    } else if (!cheatsheetRoot.pageMode && event.key === Qt.Key_Left) {
                         tabBar.decrementCurrentIndex();
                         event.accepted = true;
-                    } else if (event.key === Qt.Key_Right) {
+                    } else if (!cheatsheetRoot.pageMode && event.key === Qt.Key_Right) {
                         tabBar.incrementCurrentIndex();
                         event.accepted = true;
                     }
@@ -303,15 +334,39 @@ Scope { // Scope
                     // scroll when the content is taller than the screen.
                     height: Math.min(implicitHeight, cheatsheetBackground.height - cheatsheetBackground.padding * 2)
 
-                    Toolbar {
+                    Item {
+                        id: tabBarWrap
                         Layout.alignment: Qt.AlignHCenter
-                        enableShadow: false
-                        ToolbarTabBar {
-                            id: tabBar
-                            tabButtonList: root.tabButtonList
+                        implicitWidth: tabBarToolbar.implicitWidth + 12
+                        implicitHeight: tabBarToolbar.implicitHeight + 12
 
-                            Synchronizer on currentIndex {
-                                property alias source: swipeView.currentIndex
+                        Toolbar {
+                            id: tabBarToolbar
+                            anchors.centerIn: parent
+                            enableShadow: false
+                            ToolbarTabBar {
+                                id: tabBar
+                                tabButtonList: root.tabButtonList
+
+                                Synchronizer on currentIndex {
+                                    property alias source: swipeView.currentIndex
+                                }
+                            }
+                        }
+
+                        // The ring is the mode cue: while it is visible the
+                        // arrows switch tabs instead of moving inside a page.
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: "transparent"
+                            border.width: 2
+                            border.color: Appearance.colors.colPrimary
+                            opacity: cheatsheetRoot.pageMode ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                NumberAnimation { duration: Appearance.animation.elementMoveFast.duration }
                             }
                         }
                     }
@@ -326,9 +381,14 @@ Scope { // Scope
                         onCurrentIndexChanged: {
                             Persistent.states.cheatsheet.tabIndex = currentIndex;
                             // Deferred: the tab button that triggered the change
-                            // takes focus during its own click handling.
-                            if (cheatsheetRoot._focusReady)
-                                Qt.callLater(cheatsheetRoot.focusCurrentTab);
+                            // takes focus during its own click handling. In tab
+                            // navigation the tab bar keeps the keyboard.
+                            if (cheatsheetRoot._focusReady) {
+                                if (cheatsheetRoot.pageMode)
+                                    Qt.callLater(cheatsheetRoot.focusCurrentTab);
+                                else
+                                    Qt.callLater(cheatsheetRoot.focusTabBar);
+                            }
                         }
 
                         Connections {
@@ -372,6 +432,11 @@ Scope { // Scope
                                         item.tabIndex = index;
                                     if (item && "keyNavTarget" in item)
                                         item.keyNavTarget = cheatsheetBackground;
+                                    // Pages gate their window-wide shortcuts on
+                                    // this so they only own the keyboard once the
+                                    // tab has been locked in with Enter.
+                                    if (item && "pageMode" in item)
+                                        item.pageMode = Qt.binding(() => cheatsheetRoot.pageMode);
                                     if (modelData.extensionId && item) {
                                         if ("extensionId" in item) {
                                             item.extensionId = modelData.extensionId;

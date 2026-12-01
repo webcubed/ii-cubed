@@ -105,6 +105,10 @@ Item {
     // Injected by Cheatsheet.qml so the search field can hand focus to
     // cheatsheetBackground when Ctrl is held (enabling Ctrl+N tab switching).
     property Item keyNavTarget: null
+    // Injected by Cheatsheet.qml: true only after Enter locks this tab in.
+    // The window-wide shortcuts below belong to the locked-in page, not to the
+    // tab-selection state where the arrows switch tabs.
+    property bool pageMode: false
 
     // Keybind hints, revealed while Ctrl is held (injected by Cheatsheet.qml).
     property bool showShortcutHints: false
@@ -112,7 +116,7 @@ Item {
     // Keyboard-selected card (model index). Its action buttons and their
     // hints appear with it (MonthDayCell pattern).
     property int selectedModelIdx: -1
-    readonly property bool pageKeysEnabled: root.isTabActive && !root.formShown && !qmlFilePicker.visible
+    readonly property bool pageKeysEnabled: root.pageMode && root.isTabActive && !root.formShown && !qmlFilePicker.visible
 
     onFilteredIndicesChanged: {
         if (root.selectedModelIdx >= 0 && root.filteredIndices.indexOf(root.selectedModelIdx) < 0)
@@ -225,7 +229,7 @@ Item {
     // With nothing to step back from, the shortcut is off and Esc keeps
     // closing the cheatsheet as usual.
     Shortcut {
-        enabled: root.isTabActive && !root.formShown && (qmlFilePicker.visible || root.searchText !== "")
+        enabled: root.pageMode && root.isTabActive && !root.formShown && (qmlFilePicker.visible || root.searchText !== "")
         sequence: "Escape"
         onActivated: {
             if (qmlFilePicker.visible)
