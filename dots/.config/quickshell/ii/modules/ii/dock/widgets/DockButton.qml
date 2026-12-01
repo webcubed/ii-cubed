@@ -26,7 +26,7 @@ RippleButton {
     property real wheelAccum: 0
 
     WheelHandler {
-        enabled: (Config.options.dock.scrollToCycleWindows ?? true) && (root.scrollWindows?.length ?? 0) > 0
+        enabled: (Config.options.dock.scrollToCycleWindows ?? true) && (root.scrollWindows?.length ?? 0) > 1
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: event => {
             // Touchpads send many small deltas; step once per mouse-wheel notch (120).
