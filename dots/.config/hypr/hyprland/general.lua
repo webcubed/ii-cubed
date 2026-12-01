@@ -95,7 +95,7 @@ hl.config({
             enabled = true,
             range = 12,
             offset = {0, 2},
-            render_power = 6,
+            render_power = 4, -- Hyprland 0.57 caps this at 4
             color = "rgba(00000020)"
 
         },
