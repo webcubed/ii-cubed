@@ -550,6 +550,7 @@ Item {
             dockRoot: root
             dockWindow: root.QsWindow.window
             appTopLevel: root.lastHoveredButton?.appToplevel
+            appName: root.lastHoveredButton?.desktopEntry?.name ?? ""
         }
     }
 }

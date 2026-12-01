@@ -184,10 +184,25 @@ DockButton {
         }
     }
 
+    scrollWindows: appToplevel?.toplevels ?? []
+
     altAction: () => {
         dockContent.buttonHovered = false
         dockContent.lastHoveredButton = null
         dockContextMenu.open()
+    }
+
+    DockTooltip {
+        id: appTooltip
+        parentItem: root
+        text: root.desktopEntry?.name ?? root.appToplevel?.appId ?? ""
+        // With previews on and windows open, the preview header carries the name.
+        showTooltip: (Config.options.dock.showTooltips ?? true)
+            && mainMouseArea.containsMouse
+            && !root.isDragging
+            && !(dockContextMenu.active ?? false)
+            && !(root.appIsRunning && (Config.options.dock.enablePreview ?? true))
+        tooltipOffset: -root.dotMargin
     }
 
     DockContextMenu {

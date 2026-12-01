@@ -1105,6 +1105,8 @@ Singleton {
                 property real hoverRegionHeight: 2
                 property bool pinnedOnStartup: false
                 property bool enablePreview: true
+                property bool showTooltips: true
+                property bool scrollToCycleWindows: true
                 property bool revealOnEmptyWorkspace: true
                 property bool enableMediaWidget: false
                 property string position: "bottom"

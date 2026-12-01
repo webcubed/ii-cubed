@@ -17,6 +17,7 @@ PopupWindow {
     property var dockRoot: null
     property var appTopLevel: null
     property var dockWindow: null
+    property string appName: ""
 
     readonly property bool isVertical: dockRoot?.isVertical ?? false
     readonly property string dockPos: dock.dockEffectivePosition
@@ -173,7 +174,9 @@ PopupWindow {
                                     anchors.fill: parent
                                     anchors.margins: 5
                                     font.pixelSize: Appearance.font.pixelSize.small
-                                    text: windowButton.modelData?.title ?? ""
+                                    text: (previewPopup.appTopLevel?.toplevels?.length ?? 0) === 1 && previewPopup.appName.length > 0
+                                        ? previewPopup.appName
+                                        : (windowButton.modelData?.title ?? "")
                                     elide: Text.ElideRight
                                     color: Appearance.m3colors.m3onSurface
                                 }
@@ -196,21 +199,40 @@ PopupWindow {
                             }
                         }
 
-                        ScreencopyView {
-                            id: screencopyView
-                            captureSource: previewPopup.visible ? windowButton.modelData : null
-                            live: true
-                            paintCursor: true
-                            constraintSize: Qt.size(
-                                dockRoot.maxWindowPreviewWidth,
-                                dockRoot.maxWindowPreviewHeight
-                            )
-                            layer.enabled: true
-                            layer.effect: OpacityMask {
-                                maskSource: Rectangle {
-                                    width: screencopyView.width
-                                    height: screencopyView.height
-                                    radius: Appearance.rounding.small
+                        Item {
+                            implicitWidth: screencopyView.implicitWidth
+                            implicitHeight: screencopyView.implicitHeight
+
+                            ScreencopyView {
+                                id: screencopyView
+                                anchors.fill: parent
+                                captureSource: previewPopup.visible ? windowButton.modelData : null
+                                live: true
+                                paintCursor: true
+                                constraintSize: Qt.size(
+                                    dockRoot.maxWindowPreviewWidth,
+                                    dockRoot.maxWindowPreviewHeight
+                                )
+                                layer.enabled: true
+                                layer.effect: OpacityMask {
+                                    maskSource: Rectangle {
+                                        width: screencopyView.width
+                                        height: screencopyView.height
+                                        radius: Appearance.rounding.small
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                radius: Appearance.rounding.small + 3
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Appearance.colors.colPrimary
+                                opacity: windowButton.modelData?.activated ? 1 : 0
+                                Behavior on opacity {
+                                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
                                 }
                             }
                         }
