@@ -48,7 +48,9 @@ Scope {
             if (root.openMonitor === "") return
             if (Quickshell.screens.some(screen => screen.name === root.openMonitor)) return
             root.openMonitor = ""
-            GlobalStates.filePickerOpen = false
+            // Go through cancel(), not the flag: it stops a staging copy and
+            // writes the empty result a waiting `pick` is blocked on.
+            FilePickerService.cancel()
         }
     }
 
