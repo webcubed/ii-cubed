@@ -16,11 +16,17 @@ import qs.modules.waffle.actionCenter
 Item {
     id: root
 
-    Component.onCompleted: {
-        if (Bluetooth.defaultAdapter.enabled) Bluetooth.defaultAdapter.discovering = true;
+    // Scan only while this page is actually shown (a covered StackView page is
+    // hidden), so a page left in the stack cannot keep the radio scanning.
+    function syncScan() {
+        if (!Bluetooth.defaultAdapter) return;
+        Bluetooth.defaultAdapter.discovering = visible && Bluetooth.defaultAdapter.enabled;
     }
+    onVisibleChanged: syncScan()
+    // A page created already shown never emits visibleChanged.
+    Component.onCompleted: syncScan()
     Component.onDestruction: {
-        Bluetooth.defaultAdapter.discovering = false;
+        if (Bluetooth.defaultAdapter) Bluetooth.defaultAdapter.discovering = false;
     }
 
     WPanelPageColumn {

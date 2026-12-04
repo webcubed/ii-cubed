@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
+import Quickshell.Bluetooth
 import qs
 import qs.services
 import qs.modules.common
@@ -59,6 +60,10 @@ Scope {
                 anchors.fill: parent
 
                 onClosed: {
+                    // Pages own the scan while open; release it on close so a
+                    // page left behind cannot keep the radio scanning.
+                    if (Bluetooth.defaultAdapter)
+                        Bluetooth.defaultAdapter.discovering = false;
                     GlobalStates.sidebarLeftOpen = false;
                     panelLoader.active = false;
                 }
