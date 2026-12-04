@@ -32,7 +32,7 @@ if ! ipc_output=$(qs -c ii ipc call filepicker showWithResult "$target" "$out" 2
     echo "pick: could not reach the ii shell (is qs -c ii running?)" >&2
     exit 1
 fi
-if printf '%s' "$ipc_output" | grep -qi "not found"; then
+if printf '%s' "$ipc_output" | grep -qiE 'target[^.]*not found|not found[^.]*target'; then
     echo "pick: the running ii shell has no filepicker target; restart the shell" >&2
     exit 1
 fi

@@ -9,6 +9,7 @@
 import "modules/common"
 import "services"
 import "panelFamilies"
+import "modules/ii/filePicker"
 
 import QtQuick
 import QtQuick.Window
@@ -23,6 +24,9 @@ ShellRoot {
 
     // Stuff for every panel family
     ReloadPopup {}
+    // The picker belongs to the shell, not to a bar family: Super+Shift+F and
+    // `qs -c ii ipc call filepicker` must keep working after a family switch.
+    FilePicker {}
 
     Component.onCompleted: {
         MaterialThemeLoader.reapplyTheme()

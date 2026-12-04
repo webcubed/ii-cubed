@@ -21,6 +21,25 @@ Scope {
     // before the first window is opened (scripts/filepicker/pick relies on it).
     readonly property bool serviceReady: FilePickerService.open
 
+    // The modal stays on the monitor it was opened on: following the focused
+    // monitor would tear it down and rebuild it mid-pick as soon as focus
+    // moves, and a momentarily null focusedMonitor would leave it "open"
+    // with no window at all.
+    property string openMonitor: ""
+
+    function captureMonitor() {
+        const focused = Hyprland.focusedMonitor?.name ?? ""
+        openMonitor = focused !== "" ? focused
+            : (Quickshell.screens.length > 0 ? Quickshell.screens[0].name : "")
+    }
+
+    Connections {
+        target: GlobalStates
+        function onFilePickerOpenChanged() {
+            if (GlobalStates.filePickerOpen) root.captureMonitor()
+        }
+    }
+
     // The in-shell picker has no native caller to return to. Give its picks a
     // real destination: the (staged, for phone files) paths go to the system
     // clipboard so they can be pasted into an app, terminal or AI composer.
@@ -44,8 +63,11 @@ Scope {
         delegate: LazyLoader {
             id: pickerLoader
             required property var modelData
-            readonly property bool onFocusedMonitor: Hyprland.focusedMonitor?.name === modelData?.name
-            active: GlobalStates.filePickerOpen && onFocusedMonitor
+            // Until a monitor is captured, fall back to following focus.
+            readonly property bool onOpenMonitor: root.openMonitor === ""
+                ? Hyprland.focusedMonitor?.name === modelData?.name
+                : modelData?.name === root.openMonitor
+            active: GlobalStates.filePickerOpen && onOpenMonitor
 
             component: PanelWindow {
                 id: window
