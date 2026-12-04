@@ -538,8 +538,18 @@ Singleton {
 
     function _probeFolder() {
         if (root.virtualRecent || root.currentPath === "") return
-        probeProc.probedPath = root.currentPath
-        probeProc.command = ["bash", "-c", "timeout 4 test -d \"$1\" && timeout 4 test -r \"$1\"", "filepicker-probe", root.currentPath]
+        if (probeProc.running) {
+            probeProc.pendingPath = root.currentPath
+            return
+        }
+        root._runProbe(root.currentPath)
+    }
+
+    function _runProbe(path) {
+        if (root.virtualRecent || path === "") return
+        probeProc.pendingPath = ""
+        probeProc.probedPath = path
+        probeProc.command = ["bash", "-c", "timeout 4 test -d \"$1\" && timeout 4 test -r \"$1\"", "filepicker-probe", path]
         probeProc.running = true
     }
 
@@ -635,7 +645,10 @@ Singleton {
         }
         root.folderLoading = folderModel.status === FolderListModel.Loading
         if (folderModel.status !== FolderListModel.Ready) return
-        root._unreadable = false
+        // Do not clear _unreadable here: the model reports Ready even for a
+        // folder it cannot read, and navigate()/_onOpen() already reset the
+        // flag before the probe runs. Clearing it on Ready would drop the
+        // probe's answer whenever the model wins the race.
 
         const list = []
         let truncated = false
@@ -1159,11 +1172,19 @@ Singleton {
     Process {
         id: probeProc
         running: false
+        // The path this run started with. Restarting a running probe would kill
+        // it, and the killed run's exit would be blamed on the folder the user
+        // just moved to, so a second request waits in pendingPath instead.
         property string probedPath: ""
+        property string pendingPath: ""
         onExited: (code, status) => {
+            const probed = probeProc.probedPath
+            const next = probeProc.pendingPath
+            probeProc.pendingPath = ""
             // A slow probe must not mark a folder the user already left.
-            if (root.virtualRecent || probeProc.probedPath !== root.currentPath) return
-            root._unreadable = code !== 0
+            if (!root.virtualRecent && probed === root.currentPath)
+                root._unreadable = code !== 0
+            if (next !== "" && next !== probed) root._runProbe(next)
         }
     }
 

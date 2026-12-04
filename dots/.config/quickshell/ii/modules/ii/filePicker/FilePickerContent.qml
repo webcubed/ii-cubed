@@ -524,6 +524,8 @@ FocusScope {
                             text: {
                                 if (FilePickerService.onPhone && (FilePickerService.folderUnreadable || FilePickerService.mountError !== ""))
                                     return "smartphone"
+                                if (FilePickerService.folderUnreadable)
+                                    return "lock"
                                 if (FilePickerService.query !== "" || FilePickerService.filter !== "all")
                                     return "image_search"
                                 return "folder_open"
@@ -550,6 +552,8 @@ FocusScope {
                                     return FilePickerService.phoneError
                                 if (FilePickerService.onPhone && FilePickerService.folderUnreadable)
                                     return Translation.tr("The phone is not sharing this folder. Reconnect it to keep browsing.")
+                                if (FilePickerService.folderUnreadable)
+                                    return Translation.tr("You don't have permission to open this folder.")
                                 if (FilePickerService.query !== "")
                                     return Translation.tr("No files match “%1”.").arg(FilePickerService.query)
                                 if (FilePickerService.filter !== "all")
