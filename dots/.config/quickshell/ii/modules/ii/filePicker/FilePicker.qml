@@ -11,7 +11,7 @@ import Quickshell.Wayland
  * A modal, thumbnail-first file picker.
  *
  * Opens over the focused monitor with Super+Shift+F, from the Phone tab of the
- * sidebar, or through `qs -c ii ipc call filepicker show`. Phone storage comes
+ * sidebar, or through `qs -c ii ipc call filepicker openAt`. Phone storage comes
  * from KDE Connect; see FilePickerService for the mount/thumb/stage details.
  */
 Scope {
@@ -37,6 +37,18 @@ Scope {
         target: GlobalStates
         function onFilePickerOpenChanged() {
             if (GlobalStates.filePickerOpen) root.captureMonitor()
+        }
+    }
+
+    // A screen that disappears while the picker is up would leave it "open"
+    // with no surface, so the next toggle would cancel instead of opening.
+    Connections {
+        target: Quickshell
+        function onScreensChanged() {
+            if (root.openMonitor === "") return
+            if (Quickshell.screens.some(screen => screen.name === root.openMonitor)) return
+            root.openMonitor = ""
+            GlobalStates.filePickerOpen = false
         }
     }
 

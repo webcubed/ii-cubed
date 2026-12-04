@@ -1332,7 +1332,9 @@ Singleton {
             GlobalStates.filePickerOpen = !GlobalStates.filePickerOpen
         }
 
-        function show(path: string): void {
+        // Not `show`: that is a `qs ipc` subcommand, so the argument after
+        // `filepicker show` is parsed as a flag and rejected.
+        function openAt(path: string): void {
             root.openAt(path)
             GlobalStates.filePickerOpen = true
         }
