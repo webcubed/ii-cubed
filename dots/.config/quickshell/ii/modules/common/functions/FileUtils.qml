@@ -32,7 +32,10 @@ Singleton {
         const trimmed = root.trimFileProtocol(path ?? "").trim();
         if (trimmed === "") return "";
         const expanded = trimmed.startsWith("~") ? Quickshell.env("HOME") + trimmed.slice(1) : trimmed;
-        return "file://" + expanded.replace(/\/+$/, "");
+        // Keep the root slash: stripping it turns "/" into "file://", which is
+        // not a directory URL and makes FolderListModel list nothing.
+        const withoutTrailing = expanded.replace(/\/+$/, "");
+        return "file://" + (withoutTrailing === "" ? "/" : withoutTrailing);
     }
 
     /**
@@ -83,9 +86,13 @@ Singleton {
     function parentDirectory(str) {
         if (typeof str !== "string") return "";
         const trimmed = trimFileProtocol(str);
-        const parts = trimmed.split(/[\\/]/);
+        // A trailing slash is not a path segment: "/home/webcubed/" sits in "/home".
+        const normalized = trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+        const parts = normalized.split(/[\\/]/);
         if (parts.length <= 1) return "";
         parts.pop();
-        return parts.join("/");
+        const joined = parts.join("/");
+        // The parent of a top-level path ("/home") is the root, not "".
+        return joined === "" && normalized.startsWith("/") ? "/" : joined;
     }
 }
