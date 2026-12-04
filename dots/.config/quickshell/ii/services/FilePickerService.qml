@@ -539,7 +539,10 @@ Singleton {
     function _probeFolder() {
         if (root.virtualRecent || root.currentPath === "") return
         if (probeProc.running) {
-            probeProc.pendingPath = root.currentPath
+            // The run in flight is already answering this folder; only a
+            // different folder needs to wait for a second run.
+            if (probeProc.probedPath !== root.currentPath)
+                probeProc.pendingPath = root.currentPath
             return
         }
         root._runProbe(root.currentPath)
@@ -1177,7 +1180,7 @@ Singleton {
         // just moved to, so a second request waits in pendingPath instead.
         property string probedPath: ""
         property string pendingPath: ""
-        onExited: (code, status) => {
+        onExited: code => {
             const probed = probeProc.probedPath
             const next = probeProc.pendingPath
             probeProc.pendingPath = ""
