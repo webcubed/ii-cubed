@@ -49,8 +49,9 @@ Singleton {
     property bool superDown: false
     property bool superReleaseMightTrigger: true
     property bool wallpaperSelectorOpen: false
+    property bool filePickerOpen: false
     property bool workspaceShowNumbers: false
-    readonly property bool widgetsOccluded: screenLocked || overviewOpen || appLauncherOpen || searchOpen || crosshairOpen || oskOpen || regionSelectorOpen || sessionOpen
+    readonly property bool widgetsOccluded: screenLocked || overviewOpen || appLauncherOpen || searchOpen || crosshairOpen || oskOpen || regionSelectorOpen || sessionOpen || filePickerOpen
     readonly property bool widgetsVisible: !widgetsOccluded
     // Widgets are fully hidden (lock screen / fullscreen window) — the only
     // states where culling is correct. Transient overlays (search, overview,
@@ -179,6 +180,7 @@ Singleton {
         { displayName: Translation.tr("Right Sidebar"), value: "sidebarRightOpen" },
         { displayName: Translation.tr("Overview"), value: "overviewOpen" },
         { displayName: Translation.tr("Wallpaper Selector"), value: "wallpaperSelectorOpen" },
+        { displayName: Translation.tr("File Picker"), value: "filePickerOpen" },
         { displayName: Translation.tr("Media Controls"), value: "mediaControlsOpen" },
         { displayName: Translation.tr("Overlay"), value: "overlayOpen" },
         { displayName: Translation.tr("Screenshot Region"), value: "regionSelectorOpen" },

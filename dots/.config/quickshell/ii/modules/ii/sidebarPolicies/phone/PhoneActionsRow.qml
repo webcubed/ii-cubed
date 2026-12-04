@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import qs
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.modules.common.functions
@@ -193,17 +194,20 @@ Item {
             }
         }
 
-        // Browse files (SFTP)
+        // Browse files with previews. The old action mounted SFTP and opened
+        // Dolphin, which shows phone photos as rows of identical green icons;
+        // the picker is the same storage with thumbnails.
         ActionIconButton {
             id: btn6
             anchors.verticalCenter: parent.verticalCenter
             iconName: "folder_shared"
-            toolTipText: Translation.tr("Browse phone files (SFTP)")
+            toolTipText: Translation.tr("Browse recent phone photos")
             enabled: root._has("kdeconnect_sftp")
             transform: Translate { id: btn6Transform; y: 0 }
             onClicked: {
-                KdeConnectService.browseFiles(root._devId)
-                root._feedback(Translation.tr("Mounting SFTP storage…"), true)
+                FilePickerService.openRecent(root._devId)
+                GlobalStates.filePickerOpen = true
+                root._feedback(Translation.tr("Opening recent phone photos…"), true)
             }
         }
     }

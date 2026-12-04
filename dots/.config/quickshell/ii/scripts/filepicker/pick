@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Ask the running ii shell for files and print the chosen paths, one per line.
+#
+#   pick                    # start in the current directory
+#   pick ~/Pictures          # start somewhere else
+#   files=$(pick) || exit    # exits 1 when the picker is cancelled
+#
+# The picker writes its result as a JSON array into a temporary file; using a
+# file instead of stdout keeps the IPC call non-blocking for the shell. Any
+# selected phone files are already copied locally by the picker.
+set -euo pipefail
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+fi
+
+target="${1:-$PWD}"
+if [ ! -d "$target" ]; then
+    echo "pick: not a directory: $target" >&2
+    exit 2
+fi
+
+out="$(mktemp "${TMPDIR:-/tmp}/filepicker.XXXXXX.json")"
+cleanup() { rm -f "$out"; }
+trap cleanup EXIT
+trap 'cleanup; exit 1' INT TERM HUP
+
+# Quickshell prints "Target not found." and still exits 0 when the running
+# shell predates this feature, so the exit status alone is not enough.
+if ! ipc_output=$(qs -c ii ipc call filepicker showWithResult "$target" "$out" 2>&1); then
+    echo "pick: could not reach the ii shell (is qs -c ii running?)" >&2
+    exit 1
+fi
+if printf '%s' "$ipc_output" | grep -qi "not found"; then
+    echo "pick: the running ii shell has no filepicker target; restart the shell" >&2
+    exit 1
+fi
+
+# The shell clears the file only after a decision, so an empty file means the
+# picker is still open. A shell reload can lose the decision entirely; do not
+# hang a script forever waiting for it.
+deadline=$((SECONDS + 1800))
+while [ ! -s "$out" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+        echo "pick: timed out waiting for the picker" >&2
+        exit 1
+    fi
+    sleep 0.15
+done
+
+python3 - "$out" <<'PY'
+import json
+import sys
+
+try:
+    paths = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(paths, list) or not paths:
+    sys.exit(1)
+for path in paths:
+    print(path)
+PY
