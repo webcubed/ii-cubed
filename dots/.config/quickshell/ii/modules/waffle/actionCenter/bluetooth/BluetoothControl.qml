@@ -54,10 +54,7 @@ Item {
                             onCheckedChanged: {
                                 if (!Bluetooth.defaultAdapter) return;
                                 BluetoothStatus.setEnabled(checked);
-                                // The adapter's enabled state also drives this
-                                // binding, so a power change made elsewhere must
-                                // not start a scan from a covered page.
-                                Bluetooth.defaultAdapter.discovering = checked && root.visible;
+                                Bluetooth.defaultAdapter.discovering = checked;
                             }
                         }
                     }
