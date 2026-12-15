@@ -725,7 +725,208 @@ The bottom widget group (`modules/ii/sidebarDashboard/BottomWidgetGroup.qml`) ha
 - **Left/Right arrows:** when on Timer tab, switch between Pomodoro/Stopwatch/Countdown sub-tabs
 - **Ctrl+PageDown/PageUp:** switch main tabs (legacy)
 
-## Testing Changes
+## Nothing Headphone (1) & CMF Buds Pro 2 Controls
+
+Native controls for both devices over the vendor RFCOMM/SPP channel, which
+`Quickshell.Bluetooth` cannot reach. They share the vendor UUID
+`aeac4a03-dff5-498f-843a-34487cf133eb` and most opcodes; the helper is told the
+model (`B170` headphone, `B172` earbuds) in the `connect` command.
+
+| What | Where |
+|------|-------|
+| Service | `services/NothingHeadphones.qml` |
+| Helper | `scripts/nothing-headphones/{earbuds,bluez,protocol}.py` |
+| Tests | `cd scripts/nothing-headphones && python3 -m unittest discover` |
+| UI | `modules/ii/bar/NothingHeadphonesWidget.qml` + `NothingHeadphonesPopup.qml`, card in `modules/ii/nothingHeadphones/NothingHeadphonesContent.qml` |
+| Icons | `modules/ii/nothingHeadphones/BrandIcon.qml` + `assets/nothing-headphones/` (ear-web, AGPL-3.0) |
+| Targets | `NothingHeadphones.modelFor()`: name/alias contains `Nothing Headphone` → `B170`, `CMF Buds Pro 2` → `B172` |
+| Entry point | Bar widget (headphone/earbuds icon + battery), shown only for a connected, paired target device |
+
+**Brand icons.** The ANC chips and the Noise control/Bass enhance section
+headers use the monochrome SVGs in `assets/nothing-headphones/`, copied from
+`radiance-project/ear-web` (AGPL-3.0; see the README in that folder and
+`licenses/AGPL-3.0.txt` at the repository root).
+`BrandIcon.qml` wraps `CustomIcon` to tint them with `color`; never hardcode a
+black or theme color into the SVGs. The Noise control header follows the active
+mode (`anc_off` / `anc_transparent` / `anc_on`), and Bass enhance uses
+`bass_on` / `bass_off`. The upstream product renders are photos with a
+background and are not used as UI icons.
+
+**CMF Buds Pro 2 (B172) differences.** Battery frames carry role records
+(left=2, right=3, case=4, charging bit `0x80`), merged into
+`state.batteries` while the single summary `battery` stays the lowest of
+left/right for the bar. EQ uses the listening-mode opcodes: read `0xC050` /
+reply `0x4050`, write `0xF01D [preset, 0]`; presets 0 Dirac Opteo, 1 Rock, 2
+Electronic, 3 Pop, 4 Vocals, 5 Classical, 6 Custom. Custom EQ is preset 6 and
+uses its own 53-byte template (low shelf 140 Hz Q 0.8, peak 980 Hz Q 0.7, high
+shelf 6900 Hz Q 0.7). There is no Advanced EQ and no Personal sound: the helper
+refuses `advanced`, `advanced_band` and `personal_sound` with code
+`unsupported`, and the card hides them. Spatial audio is off/fixed only (no
+head tracked). Gestures are per earbud: payload `[1, device, 1, type, action]`
+with device 2 left / 3 right, type 2 double tap, 3 triple tap, 7 tap-and-hold,
+9 double-tap-and-hold; controls are `left_double`, `left_triple`, `left_hold`,
+`left_hold2` and the matching `right_*` keys with per-kind action lists. In-ear,
+latency, bass levels 1–5, firmware and codec reads are shared with B170.
+
+**Bluetooth link stability (both devices).** The ASUS USB-BT600 (RTL8761CU)
+drops all A2DP devices under the same conditions; the difference was never the
+hardware support. `~/.local/bin/bt-audio-watch.sh` (user unit
+`bt-audio-watch.service`) watches the headphone MACs and reconnects, resets a
+dead transport, probes the ACL and re-asserts the chosen codec;
+`monitor.bluez.properties.bluez5.codecs = [ sbc sbc_xq ]` stops WirePlumber
+from negotiating AAC. The Nothing Headphone (1) had both the watcher and SBC
+pinning (legacy `~/.config/bt-audio-watch/profile` = `a2dp-sink-sbc`); the CMF
+Buds Pro 2 had neither and ran AAC with no recovery. Both MACs are now watched,
+both default to `a2dp-sink-sbc`, and per-device preferences live in
+`~/.config/bt-audio-watch/profile.<MAC with _>` (`set-profile <profile> [MAC]`).
+The watcher reconnects the earbuds only after a drop while they were connected
+(not at startup) and moves the default sink/streams only if the sink is
+current default, was default before the drop, or no other `bluez_output.*`
+sink exists, so one device never steals audio from the other.
+
+**The audio-safety rule: never open the control channel automatically.**
+Opening the vendor RFCOMM profile pauses playback on the headphones. The helper
+is started only from `NothingHeadphones.openFor()` (a click on the bar widget)
+or `retry()`; never on shell start, reload, Bluetooth connect, hover, a timer,
+or page load. `Process.running` is bound to `_wantProcess`, which starts false.
+The widget's `onEntered` calls `openFor()` only when the phase is `open`,
+`dismissed` or `error`, none of which can start a process; hovering never
+opens RFCOMM. Hover must not revive a `closed` phase because that starts one.
+`dismiss()` only demotes `open` to `dismissed`: hiding the card while the
+connect is still in flight must not make `ready` true before the ack (the ack
+only moves `opening` to `open`).
+
+**The surface is a bar popup, not a modal.** `NothingHeadphonesPopup` is a
+`StyledPopup` anchored under the widget, and `NothingHeadphones.open` gates it.
+It also requires `_stickyActive` (the pointer on the icon or the card), so it
+behaves like the other bar tooltips: `stickyHover` lets the pointer cross from
+the icon into the card, and it hides when the pointer leaves. `NothingHeadphones.mock`
+is ORed into `active` only as a developer escape hatch for the IPC command. There
+is deliberately no `StyledToolTip` on the widget: the card header already shows
+the name and battery, and the old text tooltip could outlive the pointer.
+
+**One socket per session.** `dismiss()` hides the popup and leaves the helper
+(and its socket) running. Only `release()`, a Bluetooth disconnect, or shell
+exit (`ProcUtils.pdeath`) stops it. Reopening a dismissed panel sends no
+command and opens no RFCOMM. A failed helper stays dead: `retry()` stops it and
+starts exactly one new one; there is no background reconnect loop. Error state
+is preserved across dismiss so reopening still shows Retry.
+
+**Every start goes through `_begin()`, and `_begin()` defers.** Quickshell keeps
+`Process.running` true until the old helper has finished exiting, and a start
+set during that window is queued until it does. `_begin()` therefore arms
+`_restartAfterExit` instead of spawning while `helper.running` is true, and
+`_handleExit()` consumes the flag and calls `_begin()` once the process is
+really gone. This is what makes Release → Controls, `stop` → `start`, and Retry
+safe in the exit window; spawning directly made `_handleExit` clear the new
+session's `_connectPending`, leaving an idle helper and an error card. A
+`disconnected` with reason `released` is always ignored, so a late answer to
+the old disconnect command cannot kill the fresh session.
+
+**Every helper event carries its session.** The connect command's id is echoed
+as `session` on `state`, `error` and `disconnected`. The shell stores it in
+`_sessionId` and drops any event whose session is not the current one, because
+the Process object outlives each helper and buffered output from a dead helper
+can arrive after its replacement has started. Without the tag, an old
+`disconnected` could close the new session.
+
+**A failed control must not hide the card.** A link error arrives as
+`error` (code `link`) followed by `disconnected`. `_handleDisconnected` keeps
+`open`/`pinned`/`device`, marks the phase `error` and leaves the popup where it
+is with the banner and Retry, so the card cannot vanish under the pointer that
+just pressed a control. Only the explicit Hide, the header close and
+`release()` close it. Clicking the icon on an error card re-shows it instead of
+toggling it away.
+
+**Transport.** `bluez.py` registers `org.bluez.Profile1` at
+`/org/quickshell/ii/nothingheadphones`, then calls `Device1.ConnectProfile` with
+`aeac4a03-dff5-498f-843a-34487cf133eb` **asynchronously**. Never use
+`call_sync` for `ConnectProfile`: BlueZ completes it only after `NewConnection`
+takes the fd on the same main loop, so a synchronous call deadlocks. The base
+Bluetooth link must already be connected; this feature never calls
+`Device1.Connect()`. Dispatch replies by reply opcode (`0x40xx`, pushes
+`0xE0xx`), never by request opcode. `0x401F` and `0x4030` are both EQ preset
+replies.
+
+**The fd BlueZ hands over is non-blocking.** `recv()` raises `EAGAIN` when no
+frame has arrived yet; that is normal, not a broken link. `VendorLink` wraps the
+fd with `setblocking(False)` and waits in `select()` (0.5 s slices) before each
+`recv`, so an idle channel stays open. Treating `EAGAIN` as fatal is what made
+the first real session read nothing, tear down immediately and leave the card
+with blank defaults.
+
+**Teardown must never throw before notifying.** `register_object()` returns a
+registration id; `unregister_object()` takes that id, not the object path
+(passing the path raises `TypeError: Must be number, not str`). The id is saved
+and released in `_unregister()`, and socket/unregister work is wrapped so
+`_on_error` / `_on_closed` always run. Otherwise BlueZ's `Release` left the
+helper alive with a dead socket, the QML phase stuck on `open`, and every
+control writing into nothing. `Controller._finish()` likewise closes the link
+best-effort and still sets `connected: false` and emits `disconnected`.
+
+**A write is not a selection.** The device answers a write only with its
+`0x70xx` echo; it does not push ANC, bass, spatial audio, gesture, custom-EQ or
+toggle changes. Every chip and switch is bound to `state`, so a setter must call
+`_confirm(...)` to read the setting back, or the button the user clicked keeps
+the old highlight while the headphones have already changed. Never move `state`
+optimistically from the command: the reply is the authority. Confirmations are
+no-ops on a finished session, and mock mode still applies the write locally so
+the card updates at once.
+
+**The card enables only after the first snapshot.** `_on_link_open()` acks the
+link before the fourteen initial reads have answered, so the blank state would
+otherwise be displayed and clickable (ANC Off, gestures "No action", EQ
+Balanced) while the headphones are in something else — and a click would race
+the reads. The reads go out as one burst; the old one-per-110 ms pacing held the
+card for ~1.5 s. `_schedule_reads()` retries only the unanswered reads at
+`READ_RETRY_MS` (up to `READ_RETRY_ATTEMPTS`) on connect and refresh; a
+read-write failure ends the session through the normal link error instead of
+letting the snapshot timer enable a blank card. The helper tracks the reply
+that answers every `INITIAL_READS` entry and emits
+`{"event":"snapshot"}` when all have arrived, or after `SNAPSHOT_TIMEOUT_MS`
+for models that leave one unanswered. The service keeps
+`_stateLoaded` false until then, and `ready` requires it, so the body stays
+disabled under the "Reading settings…" banner. Mock mode emits the snapshot
+right after its fixture. Never use `?? 1`/`?? 0` fallbacks to make a chip look
+selected when a value is unknown: no chip selected is the honest state. The
+three switches keep the user's just-chosen value until the read-back confirms
+it (with a 1.2 s fallback for a refusal) so they do not snap back during the
+confirmation delay.
+
+**Protocol gotchas.** `0xC04C` is the only owner of the advanced flag; a preset
+reply must not flip it. Every preset write is `0xF04F 00 00` then
+`0xF010 [preset,0]` through one write queue. The advanced preamp is
+`-max(0, max(gains))`, applied as `total = min(current_total, needed)` — never
+raise it. The 3-band custom EQ is a 53-byte template with floats written
+big-endian, sign-fixed for tiny values, then reversed; wire order is mid,
+treble, bass and state order is bass, mid, treble. Exclusivity: Spatial blocks
+Bass and Advanced; Bass or Advanced blocks Spatial; a preset change while
+Spatial is on is refused with a message rather than turning something off.
+On B172 the preset write is `0xF01D [preset, 0]` and the confirms are
+`0xC044` then `0xC050`; there is no advanced-off write. B172 initial reads use
+`0xC050` instead of `0xC010` and skip `0xC04C`, `0xC015`, `0xC04F` and
+`0xC04B`. Reply `0x4050` maps to `0xC050` in `SNAPSHOT_REPLIES`.
+
+**Mock mode.** `python3 scripts/nothing-headphones/earbuds.py --mock` speaks the
+same JSON lines with a fixture state and no D-Bus. For the popup, set
+`NothingHeadphones.mock = true` temporarily, restart the shell (QML edits are
+not hot-reloaded), and run
+`qs -c ii ipc call nothingHeadphones mock`; the single IpcHandler lives in
+`services/NothingHeadphones.qml` and the mock command is inert while the flag
+is false. Revert the flag before committing.
+
+**Explicit commands.** `qs -c ii ipc call nothingHeadphones start` opens the
+same pinned session as the sidebar Controls button (it pauses playback on the
+headphone), `... stop` releases the socket and stops the helper, and `... retry`
+runs the error banner's Retry (only with a retained device). All are developer
+and scripting entry points; nothing in the shell calls them on its own.
+
+**Verification without hardware.** The unit tests cover framing/CRC, every reply
+opcode, battery/firmware, gesture records, advanced-band round-trip and
+validation, the captured 3-band custom-EQ frame, preset write order,
+exclusivity, burst order, retry of only missing reads, the retry limit, and
+initial, retry and refresh write failures. The profile/FD path itself needs the
+headphone and the user's explicit permission; do not run it unprompted.
 
 ## Testing Changes
 

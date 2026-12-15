@@ -1,5 +1,6 @@
 [Unit]
-Description=Reconnect Bluetooth headphones after controller link timeouts
+Description=Keep the Bluetooth audio path alive for Nothing Headphone (1) and CMF Buds Pro 2
+After=pipewire.service pipewire-pulse.service wireplumber.service
 
 [Service]
 ExecStart=%h/.local/bin/bt-audio-watch.sh
